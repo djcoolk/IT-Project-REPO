@@ -7,24 +7,43 @@
 <div class="chat-page-wrapper d-flex justify-content-center align-items-center vh-100" style="background-color: #f8f9fa;">
     <div class="chat-interface shadow-lg rounded d-flex flex-column" style="width: 100%; max-width: 750px; height: 80vh;">
         <!-- Header -->
-        <div class="chat-header text-white text-center" style="background-color: #4a63e7; padding: 15px; font-size: 1.5rem;">
+        <div class="chat-header text-white text-center" style="background-color: #4a63e7; padding: 15px; font-size: 1.5rem; border-radius: 12px 12px 0 0;">
             🌱 WellnessWhisper Chatbot
+        </div>
+
+        <!-- Model selector -->
+        <div class="model-bar d-flex align-items-center gap-2 px-3 py-2" style="border-bottom: 1px solid #ddd; background-color: #fff;">
+            <label for="model-select" class="small text-muted mb-0">Model</label>
+            <select id="model-select" class="form-select form-select-sm" style="max-width: 320px;">
+                <option value="auto" {% if selected_model == 'auto' %}selected{% endif %}>Auto (local first)</option>
+                {% regroup chatbot_models by provider_label as provider_groups %}
+                {% for group in provider_groups %}
+                    <optgroup label="{{ group.grouper }}">
+                        {% for item in group.list %}
+                            <option value="{{ item.id }}" {% if selected_model == item.id %}selected{% endif %}>{{ item.model }}</option>
+                        {% endfor %}
+                    </optgroup>
+                {% endfor %}
+            </select>
+            <button type="button" id="refresh-models" class="btn btn-sm btn-outline-secondary" title="Refresh models">↻</button>
+            <span id="model-status" class="small text-muted"></span>
         </div>
 
         <!-- Chatbox -->
         <div class="chatbox p-3 flex-grow-1 overflow-auto" id="chatbox" style="background-color: #f4f4f9;">
-            <!-- Initial bot message -->
-            <div class="bot-message mb-3" style="background-color: #e6e7ea; color: #333; border-radius: 16px; padding: 12px 16px; max-width: 75%; margin-bottom: 12px;">
-                Hi! I'm here to help with any questions you have about mental health.
-            </div>
+            <div class="bot-message mb-3">Hi! I'm here to help with any questions you have about mental health.</div>
+            {% for entry in conversation_history %}
+                <div class="user-message mb-3">{{ entry.user }}</div>
+                <div class="bot-message mb-3">{{ entry.bot }}</div>
+            {% endfor %}
         </div>
 
         <!-- Input Section -->
-        <div class="input-section d-flex p-3" style="border-top: 1px solid #ddd; background-color: #f8f9fa;">
+        <div class="input-section d-flex p-3" style="border-top: 1px solid #ddd; background-color: #f8f9fa; border-radius: 0 0 12px 12px;">
             <form id="chat-form" method="post" class="d-flex w-100" style="align-items: center;">
                 {% csrf_token %}
                 <input type="text" id="user-input" placeholder="Type your message..." required class="form-control mr-2" style="flex: 1; border-radius: 20px; border: 1px solid #ddd; padding: 10px 15px;">
-                <button type="submit" class="btn btn-primary" style="border-radius: 20px; background-color: #4a63e7; padding: 8px 18px;">Send</button>
+                <button type="submit" class="btn btn-primary" style="border-radius: 20px; background-color: #4a63e7; padding: 8px 18px; margin-left: 8px;">Send</button>
             </form>
         </div>
     </div>
@@ -54,19 +73,21 @@
         max-width: 75%;
         font-size: 1rem;
         line-height: 1.4;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
     }
 
     .user-message {
         background-color: #4a63e7;
         color: #fff;
-        align-self: flex-end;
+        margin-left: auto;
         text-align: left;
     }
 
     .bot-message {
         background-color: #e6e7ea;
         color: #333;
-        align-self: flex-start;
+        margin-right: auto;
         text-align: left;
     }
 
@@ -91,24 +112,79 @@
     .input-section button:hover {
         background-color: #3746ad;
     }
+
+    .input-section button:disabled,
+    #refresh-models:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+    }
 </style>
 {% endblock %}
 
 {% block extra_js %}
 <script>
     const csrftoken = document.querySelector('[name=csrfmiddlewaretoken]').value;
-    document.getElementById('chat-form').onsubmit = async (e) => {
+    const chatbox = document.getElementById("chatbox");
+    const chatForm = document.getElementById("chat-form");
+    const userInputField = document.getElementById("user-input");
+    const sendButton = chatForm.querySelector('button[type="submit"]');
+    const modelSelect = document.getElementById("model-select");
+    const refreshButton = document.getElementById("refresh-models");
+    const modelStatus = document.getElementById("model-status");
+
+    function appendMessage(className, text) {
+        const message = document.createElement("div");
+        message.className = className + " mb-3";
+        message.textContent = text;
+        chatbox.appendChild(message);
+        chatbox.scrollTop = chatbox.scrollHeight;
+        return message;
+    }
+
+    function setBusy(busy) {
+        sendButton.disabled = busy;
+        userInputField.disabled = busy;
+    }
+
+    function updateModelStatus() {
+        const count = modelSelect.querySelectorAll("optgroup option").length;
+        modelStatus.textContent = count
+            ? `${count} model${count === 1 ? "" : "s"} available`
+            : "No models available";
+    }
+
+    function rebuildModelOptions(models) {
+        const previous = modelSelect.value;
+        modelSelect.innerHTML = "";
+        modelSelect.appendChild(new Option("Auto (local first)", "auto"));
+
+        const groups = new Map();
+        models.forEach((item) => {
+            const label = item.provider_label || item.provider;
+            if (!groups.has(label)) groups.set(label, []);
+            groups.get(label).push(item);
+        });
+        groups.forEach((items, label) => {
+            const group = document.createElement("optgroup");
+            group.label = label;
+            items.forEach((item) => group.appendChild(new Option(item.model, item.id)));
+            modelSelect.appendChild(group);
+        });
+
+        const availableIds = new Set(models.map((item) => item.id));
+        modelSelect.value = (previous === "auto" || availableIds.has(previous)) ? previous : "auto";
+        updateModelStatus();
+    }
+
+    chatForm.onsubmit = async (e) => {
         e.preventDefault();
-        const userInput = document.getElementById('user-input').value;
+        const userInput = userInputField.value.trim();
         if (!userInput) return;
 
-        // Append user message to chatbox
-        const chatbox = document.getElementById("chatbox");
-        const userMessage = document.createElement("div");
-        userMessage.className = "user-message";
-        userMessage.textContent = userInput;
-        chatbox.appendChild(userMessage);
-        document.getElementById("user-input").value = "";
+        appendMessage("user-message", userInput);
+        userInputField.value = "";
+        const botMessage = appendMessage("bot-message", "Thinking…");
+        setBusy(true);
 
         try {
             const response = await fetch('/chatbot_response/', {
@@ -117,27 +193,40 @@
                     'Content-Type': 'application/json',
                     'X-CSRFToken': csrftoken
                 },
-                body: JSON.stringify({ message: userInput })
+                body: JSON.stringify({ message: userInput, model: modelSelect.value })
             });
-
-            const data = await response.json();
-
-            // Display bot response in chatbox
-            const botMessage = document.createElement("div");
-            botMessage.className = "bot-message";
-            botMessage.textContent = data.response || "I'm sorry, I didn't understand that.";
-            chatbox.appendChild(botMessage);
-
-            // Scroll chatbox to the bottom
-            chatbox.scrollTop = chatbox.scrollHeight;
-
+            let data = {};
+            try {
+                data = await response.json();
+            } catch (parseError) {
+                data = {};
+            }
+            botMessage.textContent = data.response || "Sorry, I didn't understand that.";
         } catch (error) {
             console.error("Error fetching response:", error);
-            const errorMessage = document.createElement("div");
-            errorMessage.className = "bot-message";
-            errorMessage.textContent = "Sorry, I encountered an error. Please try again later.";
-            chatbox.appendChild(errorMessage);
+            botMessage.textContent = "Sorry, I encountered an error. Please try again later.";
+        } finally {
+            setBusy(false);
+            userInputField.focus();
+            chatbox.scrollTop = chatbox.scrollHeight;
         }
     };
+
+    refreshButton.onclick = async () => {
+        refreshButton.disabled = true;
+        modelStatus.textContent = "Checking models…";
+        try {
+            const response = await fetch('/chatbot/models/?refresh=1');
+            const data = await response.json();
+            rebuildModelOptions(data.models || []);
+        } catch (error) {
+            console.error("Error refreshing models:", error);
+            modelStatus.textContent = "Could not refresh models.";
+        } finally {
+            refreshButton.disabled = false;
+        }
+    };
+
+    updateModelStatus();
 </script>
 {% endblock %}

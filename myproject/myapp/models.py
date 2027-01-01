@@ -189,10 +189,11 @@ class ChatbotLog(models.Model):
     user = models.ForeignKey('User', on_delete=models.CASCADE)
     input_message = models.TextField()
     response_message = models.TextField()
+    model_used = models.CharField(max_length=200, blank=True, default='')
     timestamp = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
-        return f"Chatbot Log {self.chatbot_log_id} for {self.user.username}"
+        return f"Chatbot Log {self.chatbot_log_id} for {self.user}"
 
 # 12. Payment History Table
 class PaymentHistory(models.Model):

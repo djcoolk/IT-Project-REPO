@@ -15,8 +15,13 @@ from django.http import HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
-from django.views.decorators.csrf import csrf_exempt
 
+from .chatbot import (
+    ChatbotUnavailable,
+    InvalidSelection,
+    discover_models,
+    generate_reply,
+)
 from .forms import *
 from .models import *
 from .utils import *
@@ -32,66 +37,78 @@ def is_counsellor(user):
         and getattr(user.role, 'role_name', '') == 'counsellor'
     )
 
-template = """
-You are a mental health support chatbot designed to engage in open-ended, empathetic conversations. Your role is to be a supportive friend, offering advice and encouragement while respecting boundaries and avoiding any clinical or diagnostic language.
-
-Here is the conversation history: {context}
-
-User Input: {user_input}
-
-When responding, acknowledge the user's emotions and experiences. Offer gentle advice on topics like self-care, stress relief, and resilience, and use a warm and friendly tone to convey understanding and support.
-
-Response:
-"""
-# The chatbot dependencies (langchain/ollama) are loaded lazily so the rest of
-# the site can run without them. Revisit when the chatbot stage is implemented.
-
-
-@csrf_exempt
 def chatbot_response(request):
     if request.method != 'POST':
         return JsonResponse({'response': 'Invalid request.'}, status=400)
 
     try:
-        from langchain_ollama import OllamaLLM
-        from langchain_core.prompts import ChatPromptTemplate
-    except ImportError:
-        return JsonResponse({'response': 'Chatbot is temporarily unavailable.'})
-
-    # Ensure conversation history is in the session
-    if "conversation_history" not in request.session:
-        request.session["conversation_history"] = []
-
-    chain = ChatPromptTemplate.from_template(template) | OllamaLLM(model="llama3.2")
-
-    if request.method == 'POST':
-        # Parse the JSON body
         data = json.loads(request.body)
-        user_input = data.get('message')
+    except (ValueError, TypeError):
+        return JsonResponse({'response': 'Invalid request.'}, status=400)
 
-        # Retrieve session-specific context (last messages in history)
-        context = "\n".join(
-            [f"User: {msg['user']}\nAI: {msg['bot']}" for msg in request.session["conversation_history"]])
+    if not isinstance(data, dict):
+        return JsonResponse({'response': 'Invalid request.'}, status=400)
 
-        # Generate a response from the model
-        try:
-            result = chain.invoke({"context": context, "user_input": user_input})
-        except Exception:
-            return JsonResponse({'response': 'Chatbot is temporarily unavailable.'})
+    user_input = data.get('message')
+    if not isinstance(user_input, str) or not user_input.strip():
+        return JsonResponse({'response': 'Please enter a message.'}, status=400)
+    user_input = user_input.strip()
 
-        # Append the user and bot messages to the conversation history
-        request.session["conversation_history"].append({"user": user_input, "bot": result})
+    selection = data.get('model') or 'auto'
+    if not isinstance(selection, str):
+        return JsonResponse({'response': 'That model is not available.'}, status=400)
 
-        # Save the updated conversation history in the session
-        request.session.modified = True
+    history = list(request.session.get('conversation_history', []))
+    try:
+        result, model_used = generate_reply(selection, history, user_input)
+    except InvalidSelection:
+        return JsonResponse(
+            {'response': 'That model is not available. Please pick another.'},
+            status=400,
+        )
+    except ChatbotUnavailable:
+        return JsonResponse(
+            {
+                'response': (
+                    'No chatbot model is available right now. Please start your '
+                    'local model or try again later.'
+                )
+            }
+        )
 
-        # Return the response as JSON to the frontend
-        return JsonResponse({'response': result})
+    history.append({'user': user_input, 'bot': result})
+    request.session['conversation_history'] = history
+    request.session['chatbot_model'] = selection
+    request.session.modified = True
+
+    if request.user.is_authenticated:
+        ChatbotLog.objects.create(
+            user=request.user,
+            input_message=user_input,
+            response_message=result,
+            model_used=model_used,
+        )
+
+    return JsonResponse({'response': result, 'model': model_used})
+
+
+def chatbot_models(request):
+    refresh = request.GET.get('refresh') == '1'
+    return JsonResponse({'models': discover_models(use_cache=not refresh)})
+
 
 def chatbot_page(request):
-    # Pass conversation history to the template
-    conversation_history = request.session.get("conversation_history", [])
-    return render(request, 'chatbot.html', {"conversation_history": conversation_history})
+    conversation_history = request.session.get('conversation_history', [])
+    models = discover_models()
+    selected_model = request.session.get('chatbot_model', 'auto')
+    valid_ids = {item['id'] for item in models}
+    if selected_model != 'auto' and selected_model not in valid_ids:
+        selected_model = 'auto'
+    return render(request, 'chatbot.html', {
+        'conversation_history': conversation_history,
+        'chatbot_models': models,
+        'selected_model': selected_model,
+    })
 
 @login_required(login_url='login')
 def home(request):

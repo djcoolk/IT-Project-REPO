@@ -2,8 +2,8 @@
 
 A Django web application for mental-wellbeing support. Users can track their
 mood, browse counsellors and book sessions, while counsellors manage their
-availability and bookings. The app also includes an AI chatbot page and a
-video-call page (both currently under development).
+availability and bookings. The app also includes an AI chatbot with switchable
+local/cloud models and a video-call page (video currently under development).
 
 ## How it works
 
@@ -25,8 +25,12 @@ video-call page (both currently under development).
   profile picture.
 - **Password reset**: standard Django reset flow; in development emails are
   printed to the terminal (console backend).
-- **Chatbot** (`/chatbot/`): page and endpoint exist, but the AI backend
-  (Ollama + LangChain) is not wired up yet; it returns "temporarily unavailable".
+- **Chatbot** (`/chatbot/`): talks to any OpenAI-compatible endpoint. It
+  discovers models from a local runtime (Ollama by default) and Groq, lets the
+  user pick a model or use **Auto (local first)**, remembers the conversation
+  and choice in the session, and logs exchanges with the model used for
+  logged-in users. It works offline with a local model and falls back
+  gracefully when no model is reachable. See "Chatbot setup" below.
 - **Video call** (`/video/`): Agora-based page; credentials/token flow is not
   configured yet.
 - **Admin**: Django admin at `/admin/`.
@@ -87,6 +91,35 @@ the **Sign Up** page; counsellor accounts select "Register as a Counsellor".
 cd myproject
 python manage.py test myapp
 ```
+
+### Chatbot setup (local and/or cloud)
+
+The chatbot reads its provider settings from `.env` (see `.env.example`) and
+discovers available models automatically from each provider's `/models`
+endpoint. Defaults:
+
+```bash
+CHATBOT_LOCAL_URL=http://127.0.0.1:11434/v1   # local runtime (OpenAI-compatible)
+CHATBOT_LOCAL_TIMEOUT=120
+CHATBOT_GROQ_URL=https://api.groq.com/openai/v1
+CHATBOT_GROQ_TIMEOUT=20
+GROQ_API_KEY=                                 # blank = Groq disabled
+```
+
+- **Local models (Ollama, recommended):** install Ollama, then pull any model
+  you can run, e.g. `ollama pull llama3.2`. Ollama serves an OpenAI-compatible
+  API at `http://127.0.0.1:11434/v1`, so its models show up in the chat
+  dropdown automatically. No internet is needed once the model is pulled.
+- **Other local runtimes:** point `CHATBOT_LOCAL_URL` at the runtime's `/v1`
+  endpoint — LM Studio (`http://127.0.0.1:1234/v1`), llama.cpp server
+  (`http://127.0.0.1:8080/v1`), LocalAI, vLLM, etc.
+- **Groq (cloud):** create a free API key at https://console.groq.com and set
+  `GROQ_API_KEY` in `.env`. Groq's models then appear in the dropdown.
+- **Auto (local first)** uses a local model when reachable and falls back to
+  Groq (or the next available model) when it is not. Pick a specific model in
+  the dropdown to use only that one.
+- Providers are optional: with neither available the page still loads and
+  replies with a friendly "no model available" message.
 
 ### Notes
 

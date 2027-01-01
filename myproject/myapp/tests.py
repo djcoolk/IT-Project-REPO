@@ -1,13 +1,20 @@
 from datetime import timedelta
+import json
+import os
 import re
+from unittest.mock import patch
 
+import requests
 from django.core import mail
+from django.core.cache import cache
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
+from .chatbot import discover_models
 from .models import (
     Booking,
+    ChatbotLog,
     CounsellorAvailability,
     CounsellorProfile,
     MoodTracking,
@@ -522,3 +529,275 @@ class PasswordResetTests(TestCase):
         self.assertTrue(response.context['form'].errors)
         self.user.refresh_from_db()
         self.assertTrue(self.user.check_password('oldpass123'))
+
+
+class FakeResponse:
+    def __init__(self, payload, status=200):
+        self.payload = payload
+        self.status = status
+
+    def raise_for_status(self):
+        if self.status >= 400:
+            raise requests.HTTPError('Request failed')
+
+    def json(self):
+        return self.payload
+
+
+LOCAL_MODEL = {
+    'id': 'local::llama3.2',
+    'provider': 'local',
+    'provider_label': 'Local',
+    'model': 'llama3.2',
+    'local': True,
+}
+GROQ_MODEL = {
+    'id': 'groq::llama-3.1-8b-instant',
+    'provider': 'groq',
+    'provider_label': 'Groq',
+    'model': 'llama-3.1-8b-instant',
+    'local': False,
+}
+
+
+class ChatbotDiscoveryTests(TestCase):
+    def setUp(self):
+        cache.clear()
+
+    @patch.dict(os.environ, {
+        'GROQ_API_KEY': 'test-key',
+        'CHATBOT_LOCAL_URL': 'http://local.test/v1',
+        'CHATBOT_GROQ_URL': 'https://groq.test/openai/v1',
+    })
+    @patch('myapp.chatbot.requests.get')
+    def test_discovers_local_and_cloud_models(self, mock_get):
+        def side_effect(url, headers=None, timeout=None):
+            if url == 'http://local.test/v1/models':
+                return FakeResponse({'data': [{'id': 'llama3.2'}, {'id': 'qwen2.5:3b'}]})
+            if url == 'https://groq.test/openai/v1/models':
+                self.assertEqual(headers.get('Authorization'), 'Bearer test-key')
+                return FakeResponse({
+                    'data': [
+                        {'id': 'llama-3.1-8b-instant'},
+                        {'id': 'whisper-large-v3'},
+                    ]
+                })
+            raise AssertionError(f'Unexpected URL: {url}')
+
+        mock_get.side_effect = side_effect
+        models = discover_models()
+        self.assertEqual(
+            [item['id'] for item in models],
+            [
+                'local::llama3.2',
+                'local::qwen2.5:3b',
+                'groq::llama-3.1-8b-instant',
+            ],
+        )
+        self.assertTrue(models[0]['local'])
+        self.assertFalse(models[-1]['local'])
+
+        # Second call is served from cache.
+        calls_after_first = mock_get.call_count
+        discover_models()
+        self.assertEqual(mock_get.call_count, calls_after_first)
+
+    @patch.dict(os.environ, {
+        'GROQ_API_KEY': '',
+        'CHATBOT_LOCAL_URL': 'http://local.test/v1',
+        'CHATBOT_GROQ_URL': 'https://groq.test/openai/v1',
+    })
+    @patch('myapp.chatbot.requests.get')
+    def test_skips_groq_without_key(self, mock_get):
+        mock_get.return_value = FakeResponse({'data': [{'id': 'llama3.2'}]})
+        models = discover_models(use_cache=False)
+        self.assertEqual([item['id'] for item in models], ['local::llama3.2'])
+        self.assertEqual(mock_get.call_count, 1)
+        self.assertEqual(mock_get.call_args[0][0], 'http://local.test/v1/models')
+
+    @patch.dict(os.environ, {
+        'GROQ_API_KEY': 'test-key',
+        'CHATBOT_LOCAL_URL': 'http://local.test/v1',
+        'CHATBOT_GROQ_URL': 'https://groq.test/openai/v1',
+    })
+    @patch('myapp.chatbot.requests.get')
+    def test_local_offline_returns_cloud_models_only(self, mock_get):
+        def side_effect(url, headers=None, timeout=None):
+            if url.startswith('http://local.test'):
+                raise requests.ConnectionError('local down')
+            return FakeResponse({'data': [{'id': 'llama-3.1-8b-instant'}]})
+
+        mock_get.side_effect = side_effect
+        models = discover_models(use_cache=False)
+        self.assertEqual(
+            [item['id'] for item in models],
+            ['groq::llama-3.1-8b-instant'],
+        )
+
+
+class ChatbotViewTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.user = User.objects.create_user(
+            email='chat@example.com',
+            password='testpass123',
+            first_name='Chat',
+            last_name='User',
+            role=Role.objects.get(role_id=1),
+        )
+
+    def _post(self, payload):
+        return self.client.post(
+            reverse('chatbot_response'),
+            data=json.dumps(payload),
+            content_type='application/json',
+        )
+
+    @patch('myapp.views.discover_models', return_value=[LOCAL_MODEL, GROQ_MODEL])
+    def test_models_endpoint_returns_discovered_models(self, mock_discover):
+        response = self.client.get(reverse('chatbot_models'))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            {'models': [LOCAL_MODEL, GROQ_MODEL]},
+        )
+        mock_discover.assert_called_with(use_cache=True)
+
+        response = self.client.get(reverse('chatbot_models') + '?refresh=1')
+        self.assertEqual(response.status_code, 200)
+        mock_discover.assert_called_with(use_cache=False)
+
+    @patch('myapp.chatbot.call_model', return_value='Hello back')
+    @patch('myapp.chatbot.discover_models', return_value=[GROQ_MODEL, LOCAL_MODEL])
+    def test_auto_prefers_local_and_logs_model(self, mock_discover, mock_call):
+        self.client.force_login(self.user)
+        response = self._post({'message': 'Hi'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['response'], 'Hello back')
+        self.assertEqual(response.json()['model'], 'local::llama3.2')
+
+        provider, model, messages = mock_call.call_args[0]
+        self.assertEqual(provider.id, 'local')
+        self.assertEqual(model, 'llama3.2')
+        self.assertEqual(messages[-1], {'role': 'user', 'content': 'Hi'})
+
+        log = ChatbotLog.objects.get()
+        self.assertEqual(log.user, self.user)
+        self.assertEqual(log.input_message, 'Hi')
+        self.assertEqual(log.response_message, 'Hello back')
+        self.assertEqual(log.model_used, 'local::llama3.2')
+        self.assertEqual(
+            self.client.session['conversation_history'],
+            [{'user': 'Hi', 'bot': 'Hello back'}],
+        )
+        self.assertEqual(self.client.session['chatbot_model'], 'auto')
+
+    @patch('myapp.chatbot.call_model')
+    @patch('myapp.chatbot.discover_models', return_value=[GROQ_MODEL, LOCAL_MODEL])
+    def test_auto_falls_back_to_groq_when_local_fails(
+        self, mock_discover, mock_call
+    ):
+        mock_call.side_effect = [
+            requests.ConnectionError('local down'),
+            'Cloud reply',
+        ]
+        self.client.force_login(self.user)
+        response = self._post({'message': 'Hi'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['response'], 'Cloud reply')
+        self.assertEqual(response.json()['model'], 'groq::llama-3.1-8b-instant')
+        self.assertEqual(mock_call.call_count, 2)
+        self.assertEqual(
+            ChatbotLog.objects.get().model_used,
+            'groq::llama-3.1-8b-instant',
+        )
+
+    @patch('myapp.chatbot.call_model', return_value='Cloud reply')
+    @patch('myapp.chatbot.discover_models', return_value=[LOCAL_MODEL, GROQ_MODEL])
+    def test_explicit_model_selection_is_used_and_saved(
+        self, mock_discover, mock_call
+    ):
+        response = self._post({
+            'message': 'Hi',
+            'model': 'groq::llama-3.1-8b-instant',
+        })
+        self.assertEqual(response.status_code, 200)
+        provider, model, _messages = mock_call.call_args[0]
+        self.assertEqual(provider.id, 'groq')
+        self.assertEqual(model, 'llama-3.1-8b-instant')
+        self.assertEqual(
+            self.client.session['chatbot_model'],
+            'groq::llama-3.1-8b-instant',
+        )
+
+    @patch('myapp.chatbot.call_model', return_value='should not run')
+    @patch('myapp.chatbot.discover_models', return_value=[GROQ_MODEL])
+    def test_unavailable_model_selection_is_rejected(
+        self, mock_discover, mock_call
+    ):
+        response = self._post({'message': 'Hi', 'model': 'local::missing'})
+        self.assertEqual(response.status_code, 400)
+        mock_call.assert_not_called()
+        self.assertNotIn('conversation_history', self.client.session)
+
+    @patch('myapp.chatbot.call_model', return_value='should not run')
+    @patch('myapp.chatbot.discover_models', return_value=[])
+    def test_no_models_available_returns_friendly_message(
+        self, mock_discover, mock_call
+    ):
+        response = self._post({'message': 'Hi'})
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('No chatbot model is available', response.json()['response'])
+        mock_call.assert_not_called()
+        self.assertEqual(ChatbotLog.objects.count(), 0)
+
+    def test_bad_json_and_empty_message_return_400(self):
+        response = self.client.post(
+            reverse('chatbot_response'),
+            data='not json',
+            content_type='application/json',
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(self._post({'message': '   '}).status_code, 400)
+        self.assertEqual(self._post({'message': 123}).status_code, 400)
+        self.assertEqual(self.client.get(reverse('chatbot_response')).status_code, 400)
+
+    @patch('myapp.chatbot.call_model', return_value='Anon reply')
+    @patch('myapp.chatbot.discover_models', return_value=[LOCAL_MODEL])
+    def test_anonymous_chat_works_without_log(self, mock_discover, mock_call):
+        response = self._post({'message': 'Hello'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['response'], 'Anon reply')
+        self.assertEqual(ChatbotLog.objects.count(), 0)
+        self.assertEqual(
+            self.client.session['conversation_history'],
+            [{'user': 'Hello', 'bot': 'Anon reply'}],
+        )
+
+    @patch('myapp.views.discover_models', return_value=[LOCAL_MODEL])
+    def test_page_renders_history_and_selected_model(self, mock_discover):
+        session = self.client.session
+        session['conversation_history'] = [
+            {'user': 'previous question', 'bot': 'previous answer'}
+        ]
+        session['chatbot_model'] = 'local::llama3.2'
+        session.save()
+
+        response = self.client.get(reverse('chatbot_page'))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'previous question')
+        self.assertContains(response, 'previous answer')
+        self.assertEqual(response.context['selected_model'], 'local::llama3.2')
+        self.assertContains(response, 'Auto (local first)')
+        self.assertContains(response, 'llama3.2')
+
+    @patch('myapp.views.discover_models', return_value=[LOCAL_MODEL])
+    def test_page_resets_selection_when_model_no_longer_available(
+        self, mock_discover
+    ):
+        session = self.client.session
+        session['chatbot_model'] = 'local::gone'
+        session.save()
+        response = self.client.get(reverse('chatbot_page'))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['selected_model'], 'auto')

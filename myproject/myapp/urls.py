@@ -20,6 +20,7 @@ urlpatterns = [
     path('counsellor/cancel_booking/<int:booking_id>/', views.counsellor_cancel_booking, name='counsellor_cancel_booking'),
     path('counsellor/rebook/<int:booking_id>/', views.counsellor_rebook, name='counsellor_rebook'),
     path('chatbot/', views.chatbot_page, name='chatbot_page'),
+    path('chatbot/models/', views.chatbot_models, name='chatbot_models'),
     path('chatbot_response/', views.chatbot_response, name='chatbot_response'),
     path('video/', views.video_call, name= 'video_call'),
     path('counsellor-home/', views.counsellor_home, name= 'counsellor_home'),
