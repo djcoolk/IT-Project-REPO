@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import timedelta
 import json
 
 from django.contrib import messages
@@ -10,6 +10,7 @@ from django.contrib.auth import (
 )
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.hashers import make_password
+from django.db import transaction
 from django.http import HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -333,103 +334,152 @@ def video_call(request):
 
 @login_required
 def professionals(request):
-    return render(request, 'professionals.html')
+    counsellors = CounsellorProfile.objects.select_related('user').prefetch_related(
+        'availability'
+    )
+    return render(request, 'professionals.html', {'counsellors': counsellors})
+
 
 @login_required
 def view_bookings(request):
-    bookings = Booking.objects.filter(user=request.user, status='pending').order_by('date')
-    counsellors = CounsellorProfile.objects.all()
+    bookings = (
+        Booking.objects.filter(user=request.user, status='pending')
+        .select_related('availability__counsellor__user')
+        .order_by('date')
+    )
+    counsellors = CounsellorProfile.objects.select_related('user')
 
-    counsellor_id = request.GET.get('counsellor_id')
+    counsellor_id = request.GET.get('counsellor_id', '')
     if counsellor_id:
         bookings = bookings.filter(availability__counsellor_id=counsellor_id)
 
-    # Handle sorting by date
     sort_by = request.GET.get('sort_by', 'asc')
     if sort_by == 'desc':
         bookings = bookings.order_by('-date')
     else:
+        sort_by = 'asc'
         bookings = bookings.order_by('date')
 
     if request.method == 'POST':
-        # Handle cancellation if a cancel button is pressed
         booking_id = request.POST.get('booking_id')
         if booking_id:
-            booking = get_object_or_404(Booking, booking_id=booking_id, user=request.user)
-            booking.status = 'canceled'
-            if booking.availability:
-                booking.availability.is_available = True
-                booking.availability.save()
-            booking.save()
+            with transaction.atomic():
+                booking = get_object_or_404(
+                    Booking.objects.select_for_update(),
+                    booking_id=booking_id,
+                    user=request.user,
+                    status='pending',
+                )
+                booking.status = 'canceled'
+                booking.save(update_fields=['status'])
+
+                availability = booking.availability
+                availability.is_available = True
+                availability.save(update_fields=['is_available'])
+
             messages.success(request, 'Booking canceled successfully.')
             return redirect('view_bookings')
 
-    return render(request, 'view_bookings.html', {'bookings': bookings, 'counsellors':counsellors})
+    return render(request, 'view_bookings.html', {
+        'bookings': bookings,
+        'counsellors': counsellors,
+        'selected_counsellor': str(counsellor_id or ''),
+        'sort_by': sort_by,
+    })
+
 
 @login_required
 def user_rebook(request, booking_id):
-    booking = get_object_or_404(Booking, booking_id=booking_id, user=request.user)
-    available_slots = CounsellorAvailability.objects.filter(counsellor=booking.availability.counsellor,is_available=True).exclude(availability=booking.availability.availability)
+    booking = get_object_or_404(
+        Booking.objects.select_related('availability__counsellor'),
+        booking_id=booking_id,
+        user=request.user,
+    )
+    counsellor = booking.availability.counsellor
+    available_slots = (
+        CounsellorAvailability.objects.filter(
+            counsellor=counsellor, is_available=True
+        )
+        .exclude(availability=booking.availability_id)
+        .order_by('date', 'start_time')
+    )
 
     if request.method == 'POST':
         new_availability_id = request.POST.get('new_availability')
-        new_availability = get_object_or_404(CounsellorAvailability, availability=new_availability_id)
+        with transaction.atomic():
+            booking = get_object_or_404(
+                Booking.objects.select_for_update(),
+                booking_id=booking_id,
+                user=request.user,
+            )
+            try:
+                new_slot = CounsellorAvailability.objects.select_for_update().get(
+                    availability=new_availability_id,
+                    counsellor=counsellor,
+                    is_available=True,
+                )
+            except (CounsellorAvailability.DoesNotExist, ValueError, TypeError):
+                messages.error(request, "Please choose an available slot.")
+                return redirect('user_rebook', booking_id=booking_id)
 
-        # Update old slot and booking details
-        booking.availability.is_available = True  # Mark old slot as available
-        booking.availability.save()
+            old_slot = booking.availability
+            old_slot.is_available = True
+            old_slot.save(update_fields=['is_available'])
 
-        # Update booking with new slot
-        booking.availability = new_availability
-        booking.date = new_availability.date
-        booking.status = 'pending'
-        booking.save()
+            booking.availability = new_slot
+            booking.date = new_slot.date
+            booking.status = 'pending'
+            booking.save()
 
-        # Mark the new slot as booked
-        new_availability.is_available = False
-        new_availability.save()
+            new_slot.is_available = False
+            new_slot.save(update_fields=['is_available'])
 
         messages.success(request, "Booking successfully rebooked.")
-        return redirect('view_bookings')  # Redirect to user's bookings page
+        return redirect('view_bookings')
 
     return render(request, 'user_rebook.html', {
         'booking': booking,
         'available_slots': available_slots,
     })
 
+
 @login_required
 def book_session(request, counsellor_id):
     counsellor = get_object_or_404(CounsellorProfile, counsellor_id=counsellor_id)
-    availability = counsellor.availability.filter(is_available=True)
-    if request.method == 'POST':
-        user = request.user
-        session_id = request.POST.get('session_id')
-        try:
-            selected_availability = CounsellorAvailability.objects.get(availability=session_id)
+    availability = counsellor.availability.filter(is_available=True).order_by(
+        'date', 'start_time'
+    )
 
-            # Create booking and mark availability as booked
-            booking = Booking.objects.create(
-                user=user,
+    if request.method == 'POST':
+        session_id = request.POST.get('session_id')
+        with transaction.atomic():
+            try:
+                selected_availability = (
+                    CounsellorAvailability.objects.select_for_update().get(
+                        availability=session_id,
+                        counsellor=counsellor,
+                        is_available=True,
+                    )
+                )
+            except (CounsellorAvailability.DoesNotExist, ValueError, TypeError):
+                messages.error(request, "That session is no longer available.")
+                return redirect('book_session', counsellor_id=counsellor_id)
+
+            Booking.objects.create(
+                user=request.user,
                 availability=selected_availability,
-                date=datetime.today().date(),
-                status="pending"
+                date=selected_availability.date,
+                status='pending',
             )
             selected_availability.is_available = False
-            selected_availability.save()
+            selected_availability.save(update_fields=['is_available'])
 
-            messages.success(request, "Booking successful!")
-        except CounsellorAvailability.DoesNotExist:
-            messages.error(request, "No available session for this counsellor.")
-            return redirect('professionals')
-
-        return render(request, 'book_session.html', {
-            'counsellor': counsellor,
-            'availability': availability
-        })
+        messages.success(request, "Booking successful!")
+        return redirect('view_bookings')
 
     return render(request, 'book_session.html', {
         'counsellor': counsellor,
-        'availability': availability
+        'availability': availability,
     })
 
 @login_required
@@ -481,6 +531,13 @@ def edit_availability(request, availability_id):
         counsellor_id=counsellor_profile.counsellor_id,
     )
 
+    if not availability.is_available:
+        messages.error(
+            request,
+            'This slot is currently booked. Cancel or rebook the booking first.',
+        )
+        return redirect('counsellor_home')
+
     if request.method == 'POST':
         form = counsellor_availability_form(request.POST, instance=availability)
         if form.is_valid():
@@ -496,28 +553,56 @@ def edit_availability(request, availability_id):
 
 @login_required
 def counsellor_rebook(request, booking_id):
-    booking = get_object_or_404(Booking, booking_id=booking_id, availability__counsellor=request.user.counsellorprofile)
-    available_slots = CounsellorAvailability.objects.filter(
-        counsellor=request.user.counsellorprofile, is_available=True
-    ).exclude(availability=booking.availability.availability)
+    if not is_counsellor(request.user):
+        return redirect('home')
+
+    counsellor_profile = getattr(request.user, 'counsellorprofile', None)
+    if counsellor_profile is None:
+        messages.error(request, 'Counsellor profile not found.')
+        return redirect('home')
+
+    booking = get_object_or_404(
+        Booking.objects.select_related('availability'),
+        booking_id=booking_id,
+        availability__counsellor=counsellor_profile,
+    )
+    available_slots = (
+        CounsellorAvailability.objects.filter(
+            counsellor=counsellor_profile, is_available=True
+        )
+        .exclude(availability=booking.availability_id)
+        .order_by('date', 'start_time')
+    )
 
     if request.method == 'POST':
-        # Get the selected slot from the form
         new_availability_id = request.POST.get('new_availability')
-        new_availability = get_object_or_404(CounsellorAvailability, availability=new_availability_id)
+        with transaction.atomic():
+            booking = get_object_or_404(
+                Booking.objects.select_for_update(),
+                booking_id=booking_id,
+                availability__counsellor=counsellor_profile,
+            )
+            try:
+                new_slot = CounsellorAvailability.objects.select_for_update().get(
+                    availability=new_availability_id,
+                    counsellor=counsellor_profile,
+                    is_available=True,
+                )
+            except (CounsellorAvailability.DoesNotExist, ValueError, TypeError):
+                messages.error(request, "Please choose an available slot.")
+                return redirect('counsellor_rebook', booking_id=booking_id)
 
-        # Update booking with the new slot
-        booking.availability.is_available = True  # Mark old slot as available
-        booking.availability.save()
+            old_slot = booking.availability
+            old_slot.is_available = True
+            old_slot.save(update_fields=['is_available'])
 
-        booking.availability = new_availability
-        booking.date = new_availability.date
-        booking.status = 'pending'  # Set status back to pending
+            booking.availability = new_slot
+            booking.date = new_slot.date
+            booking.status = 'pending'
+            booking.save()
 
-        new_availability.is_available = False  # Mark new slot as booked
-        new_availability.save()
-
-        booking.save()
+            new_slot.is_available = False
+            new_slot.save(update_fields=['is_available'])
 
         messages.success(request, "Booking successfully rebooked.")
         return HttpResponseRedirect(reverse('counsellor_home'))
@@ -527,19 +612,34 @@ def counsellor_rebook(request, booking_id):
         'available_slots': available_slots,
     })
 
+
 @login_required
 def counsellor_cancel_booking(request, booking_id):
-    booking = get_object_or_404(Booking, booking_id=booking_id, availability__counsellor=request.user.counsellorprofile)
+    if not is_counsellor(request.user):
+        return redirect('home')
 
-    if request.method == 'POST':
-        # Set booking status to canceled
-        booking.status = 'canceled'
+    counsellor_profile = getattr(request.user, 'counsellorprofile', None)
+    if counsellor_profile is None:
+        messages.error(request, 'Counsellor profile not found.')
+        return redirect('home')
 
-        # Mark availability as available again
-        booking.availability.is_available = True
-        booking.availability.save()
+    if request.method != 'POST':
+        return HttpResponseRedirect(reverse('counsellor_home'))
 
-        booking.save()
-        messages.success(request, "Booking canceled successfully.")
+    with transaction.atomic():
+        booking = get_object_or_404(
+            Booking.objects.select_for_update(),
+            booking_id=booking_id,
+            availability__counsellor=counsellor_profile,
+        )
+        if booking.status == 'pending':
+            booking.status = 'canceled'
+            booking.save(update_fields=['status'])
+
+            availability = booking.availability
+            availability.is_available = True
+            availability.save(update_fields=['is_available'])
+
+            messages.success(request, "Booking canceled successfully.")
 
     return HttpResponseRedirect(reverse('counsellor_home'))

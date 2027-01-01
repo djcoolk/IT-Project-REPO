@@ -13,8 +13,8 @@
     {% for counsellor in counsellors %}
     <div class="row counsellor-card mb-5">
         <div class="col-md-4 d-flex justify-content-center align-items-center">
-            {% if counsellor.profile_picture %}
-                <img src="{{ counsellor.profile_picture.url }}" class="rounded-circle" style="width:300px; height: 300px;">
+            {% if counsellor.user.profile_picture %}
+                <img src="{{ counsellor.user.profile_picture.url }}" class="rounded-circle" style="width:300px; height: 300px;">
             {% else %}
                 <img src="{% static 'images/default-profile.png' %}" class="rounded-circle" style="width:300px; height: 300px;">
             {% endif %}
@@ -23,13 +23,13 @@
         <div class="col-md-8">
             <div class="card shadow-sm">
                 <div class="card-header bg-primary text-white">
-                    <h2>{{ counsellor.first_name }} {{ counsellor.last_name }}</h2>
+                    <h2>{{ counsellor.user.first_name }} {{ counsellor.user.last_name }}</h2>
                 </div>
                 <div class="card-body">
-                    <p><strong>Specialization:</strong> {{ counsellor.counsellorprofile.specialization }}</p>
-                    <p><strong>Qualification:</strong> {{ counsellor.counsellorprofile.qualification }}</p>
-                    <p><strong>Years of Experience:</strong> {{ counsellor.counsellorprofile.experience_years }}</p>
-                    <p class="bio-section"><strong>Bio:</strong> {{ counsellor.counsellorprofile.bio|default:"No bio available" }}</p>
+                    <p><strong>Specialization:</strong> {{ counsellor.specialization }}</p>
+                    <p><strong>Qualification:</strong> {{ counsellor.qualification }}</p>
+                    <p><strong>Years of Experience:</strong> {{ counsellor.experience_years }}</p>
+                    <p class="bio-section"><strong>Bio:</strong> {{ counsellor.bio|default:"No bio available" }}</p>
 
                     <div class="availability-table mt-4">
                         <strong>Time slots available</strong>
@@ -43,7 +43,7 @@
                                 </tr>
                             </thead>
                             <tbody>
-                                {% for availability in counsellor.counsellorprofile.availability.all %}
+                                {% for availability in counsellor.availability.all %}
                                 <tr>
                                     <td>{{ availability.date|date:"j F Y" }}</td>
                                     <td>{{ availability.start_time }}</td>
@@ -61,7 +61,7 @@
                         </table>
                     </div>
 
-                    <a href="{% url 'book_session' counsellor.id %}" class="btn btn-book w-100 mt-4">Book Session</a>
+                    <a href="{% url 'book_session' counsellor.counsellor_id %}" class="btn btn-book w-100 mt-4">Book Session</a>
                 </div>
             </div>
         </div>

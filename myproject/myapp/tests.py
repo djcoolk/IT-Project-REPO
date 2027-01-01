@@ -4,7 +4,14 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from .models import CounsellorProfile, MoodTracking, Role, User
+from .models import (
+    Booking,
+    CounsellorAvailability,
+    CounsellorProfile,
+    MoodTracking,
+    Role,
+    User,
+)
 
 
 class AuthTests(TestCase):
@@ -230,3 +237,224 @@ class ProfileTests(TestCase):
         self.assertEqual(self.user.first_name, 'New')
         self.assertEqual(self.user.location, 'Newplace')
         self.assertEqual(self.user.bio, 'Updated bio')
+
+
+class BookingTests(TestCase):
+    def setUp(self):
+        self.user_role = Role.objects.get(role_id=1)
+        self.counsellor_role = Role.objects.get(role_id=2)
+        self.user = User.objects.create_user(
+            email='client@example.com',
+            password='testpass123',
+            first_name='Client',
+            last_name='One',
+            role=self.user_role,
+        )
+        self.other_user = User.objects.create_user(
+            email='client2@example.com',
+            password='testpass123',
+            first_name='Client',
+            last_name='Two',
+            role=self.user_role,
+        )
+        counsellor_user = User.objects.create_user(
+            email='counsellor@example.com',
+            password='testpass123',
+            first_name='Counsel',
+            last_name='One',
+            role=self.counsellor_role,
+        )
+        self.counsellor = CounsellorProfile.objects.create(
+            user=counsellor_user,
+            specialization='Stress',
+            qualification='MSc',
+            experience_years=5,
+            bio='Counsellor bio',
+        )
+        slot_date = timezone.localdate() + timedelta(days=7)
+        self.slot1 = CounsellorAvailability.objects.create(
+            counsellor=self.counsellor,
+            date=slot_date,
+            start_time='09:00',
+            duration=timedelta(hours=1),
+        )
+        self.slot2 = CounsellorAvailability.objects.create(
+            counsellor=self.counsellor,
+            date=slot_date + timedelta(days=1),
+            start_time='12:00',
+            duration=timedelta(hours=1),
+        )
+
+    def _book(self, user, slot):
+        self.client.force_login(user)
+        return self.client.post(
+            reverse('book_session', args=[self.counsellor.counsellor_id]),
+            {'session_id': slot.availability},
+        )
+
+    def test_professionals_lists_counsellor_and_books_by_profile_id(self):
+        self.client.force_login(self.user)
+        response = self.client.get(reverse('professionals'))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Counsel One')
+        self.assertContains(
+            response,
+            reverse('book_session', args=[self.counsellor.counsellor_id]),
+        )
+
+    def test_counsellor_sets_availability_and_duplicate_is_rejected(self):
+        self.client.force_login(self.counsellor.user)
+        data = {
+            'date': (timezone.localdate() + timedelta(days=10)).isoformat(),
+            'start_time': '15:00',
+            'duration': '01:00:00',
+        }
+        response = self.client.post(reverse('set_availability'), data)
+        self.assertRedirects(response, reverse('set_availability'))
+        self.assertTrue(
+            CounsellorAvailability.objects.filter(
+                counsellor=self.counsellor,
+                start_time='15:00',
+            ).exists()
+        )
+        count_before = CounsellorAvailability.objects.filter(
+            counsellor=self.counsellor
+        ).count()
+        self.client.post(reverse('set_availability'), data)
+        self.assertEqual(
+            CounsellorAvailability.objects.filter(counsellor=self.counsellor).count(),
+            count_before,
+        )
+
+    def test_book_slot_creates_booking_and_blocks_slot(self):
+        response = self._book(self.user, self.slot1)
+        self.assertRedirects(response, reverse('view_bookings'))
+        booking = Booking.objects.get()
+        self.assertEqual(booking.user, self.user)
+        self.assertEqual(booking.availability, self.slot1)
+        self.assertEqual(booking.date, self.slot1.date)
+        self.assertEqual(booking.status, 'pending')
+        self.slot1.refresh_from_db()
+        self.assertFalse(self.slot1.is_available)
+
+    def test_double_booking_is_rejected(self):
+        self._book(self.user, self.slot1)
+        response = self._book(self.other_user, self.slot1)
+        self.assertRedirects(
+            response,
+            reverse('book_session', args=[self.counsellor.counsellor_id]),
+        )
+        self.assertEqual(Booking.objects.count(), 1)
+        self.slot1.refresh_from_db()
+        self.assertFalse(self.slot1.is_available)
+
+    def test_cancel_booking_releases_slot(self):
+        self._book(self.user, self.slot1)
+        booking = Booking.objects.get()
+        response = self.client.post(
+            reverse('view_bookings'), {'booking_id': booking.booking_id}
+        )
+        self.assertRedirects(response, reverse('view_bookings'))
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, 'canceled')
+        self.slot1.refresh_from_db()
+        self.assertTrue(self.slot1.is_available)
+
+    def test_user_rebook_swaps_slots(self):
+        self._book(self.user, self.slot1)
+        booking = Booking.objects.get()
+        response = self.client.post(
+            reverse('user_rebook', args=[booking.booking_id]),
+            {'new_availability': self.slot2.availability},
+        )
+        self.assertRedirects(response, reverse('view_bookings'))
+        booking.refresh_from_db()
+        self.assertEqual(booking.availability, self.slot2)
+        self.assertEqual(booking.date, self.slot2.date)
+        self.slot1.refresh_from_db()
+        self.slot2.refresh_from_db()
+        self.assertTrue(self.slot1.is_available)
+        self.assertFalse(self.slot2.is_available)
+
+    def test_user_rebook_rejects_other_counsellors_slot(self):
+        other_counsellor_user = User.objects.create_user(
+            email='othercounsellor@example.com',
+            password='testpass123',
+            first_name='Other',
+            last_name='Counsellor',
+            role=self.counsellor_role,
+        )
+        other_profile = CounsellorProfile.objects.create(
+            user=other_counsellor_user,
+            specialization='Career',
+            qualification='MSc',
+            experience_years=2,
+        )
+        other_slot = CounsellorAvailability.objects.create(
+            counsellor=other_profile,
+            date=timezone.localdate() + timedelta(days=12),
+            start_time='09:00',
+            duration=timedelta(hours=1),
+        )
+        self._book(self.user, self.slot1)
+        booking = Booking.objects.get()
+        response = self.client.post(
+            reverse('user_rebook', args=[booking.booking_id]),
+            {'new_availability': other_slot.availability},
+        )
+        self.assertRedirects(response, reverse('user_rebook', args=[booking.booking_id]))
+        booking.refresh_from_db()
+        self.assertEqual(booking.availability, self.slot1)
+        other_slot.refresh_from_db()
+        self.assertTrue(other_slot.is_available)
+
+    def test_counsellor_rebook_and_cancel(self):
+        self._book(self.user, self.slot1)
+        booking = Booking.objects.get()
+        self.client.force_login(self.counsellor.user)
+
+        response = self.client.post(
+            reverse('counsellor_rebook', args=[booking.booking_id]),
+            {'new_availability': self.slot2.availability},
+        )
+        self.assertRedirects(response, reverse('counsellor_home'))
+        booking.refresh_from_db()
+        self.assertEqual(booking.availability, self.slot2)
+        self.slot1.refresh_from_db()
+        self.slot2.refresh_from_db()
+        self.assertTrue(self.slot1.is_available)
+        self.assertFalse(self.slot2.is_available)
+
+        response = self.client.post(
+            reverse('counsellor_cancel_booking', args=[booking.booking_id])
+        )
+        self.assertRedirects(response, reverse('counsellor_home'))
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, 'canceled')
+        self.slot2.refresh_from_db()
+        self.assertTrue(self.slot2.is_available)
+
+    def test_regular_user_blocked_from_counsellor_routes(self):
+        self._book(self.user, self.slot1)
+        booking = Booking.objects.get()
+        self.client.force_login(self.user)
+        response = self.client.get(reverse('set_availability'))
+        self.assertRedirects(response, reverse('home'))
+        response = self.client.post(
+            reverse('counsellor_cancel_booking', args=[booking.booking_id])
+        )
+        self.assertRedirects(response, reverse('home'))
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, 'pending')
+
+    def test_editing_booked_slot_is_blocked(self):
+        self._book(self.user, self.slot1)
+        self.client.force_login(self.counsellor.user)
+        response = self.client.get(
+            reverse('edit_availability', args=[self.slot1.availability])
+        )
+        self.assertRedirects(response, reverse('counsellor_home'))
+        response = self.client.get(
+            reverse('edit_availability', args=[self.slot2.availability])
+        )
+        self.assertEqual(response.status_code, 200)

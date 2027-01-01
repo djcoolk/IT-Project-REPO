@@ -99,8 +99,8 @@ class Booking(models.Model):
     user = models.ForeignKey('User', on_delete=models.CASCADE)
     availability = models.ForeignKey('CounsellorAvailability', on_delete=models.CASCADE)
     session = models.ForeignKey('Session', on_delete=models.SET_NULL, null=True)
-    date = models.DateTimeField()
-    status = models.CharField(default='confirmed', max_length=50)
+    date = models.DateField()
+    status = models.CharField(default='pending', max_length=50)
 
     def __str__(self):
         return f"Booking {self.booking_id} - {self.status}"
