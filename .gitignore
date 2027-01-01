@@ -1,5 +1,28 @@
-./venv
+# Python
 __pycache__/
-*.pyc
+*.py[cod]
+*.pyo
+
+# Environments
+venv/
+.venv/
+env/
+
+# Django
+db.sqlite3
+db.sqlite3-journal
+media/
+staticfiles/
+
+# Environment variables
+.env
+.env.*
+
+# IDE
 .idea/
 *.iml
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
