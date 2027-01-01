@@ -1,33 +1,30 @@
-import hashlib
-from datetime import datetime, timedelta
+from datetime import timedelta
 
-from django.contrib.auth import get_user_model
-from django.db import connection
-from .models import *
+from django.utils import timezone
 
 
 def streak_counter(user):
-    current_date = datetime.today().date()
-    if user.last_login:
-        last_login_date = user.last_login.date()
+    """Update the user's daily login streak.
 
-        if current_date == last_login_date + timedelta(days=1):
-            user.login_streak += 1
-        elif current_date != last_login_date:
-            user.login_streak = 1
-    else:
+    Must be called before Django updates ``last_login`` (i.e. before
+    ``auth_login``) so it compares against the previous login date.
+    """
+    today = timezone.localdate()
+
+    if user.last_login is None:
         user.login_streak = 1
+    else:
+        if timezone.is_aware(user.last_login):
+            last_login_date = timezone.localtime(user.last_login).date()
+        else:
+            last_login_date = user.last_login.date()
 
-    user.save()
+        if last_login_date == today:
+            if not user.login_streak:
+                user.login_streak = 1
+        elif last_login_date == today - timedelta(days=1):
+            user.login_streak = (user.login_streak or 0) + 1
+        else:
+            user.login_streak = 1
 
-#     def book():
-#
-#     def chat():
-#
-#     def call():
-#
-#     def track_mood():
-#
-#     def notifiy():
-#
-#     def subscribe():
+    user.save(update_fields=['login_streak'])

@@ -83,10 +83,6 @@ class register_counsellor_form(forms.Form):
     )
 
 class extra_details_form(forms.Form):
-    profile_picture = forms.ImageField(
-        required=False,
-        widget=forms.FileInput(attrs={'class': 'form-control'})
-    )
     location = forms.CharField(
         label='Location',
         max_length=50,

@@ -1,19 +1,35 @@
-from datetime import timezone, timedelta
-from zoneinfo import available_timezones
-from django.shortcuts import render, redirect, get_object_or_404
-from django.contrib.auth import login as auth_login, authenticate, logout
-from django.contrib.auth.decorators import login_required
-from django.contrib import messages
-from django.template.context_processors import request
-from django.urls import reverse
-
-from .models import *
-from django.views.decorators.csrf import csrf_exempt
-from django.http import JsonResponse, HttpResponseRedirect
+from datetime import datetime, timedelta
 import json
-from .forms import *
-from .utils import *
+
+from django.contrib import messages
+from django.contrib.auth import (
+    authenticate,
+    get_user_model,
+    login as auth_login,
+    logout,
+)
+from django.contrib.auth.decorators import login_required
+from django.contrib.auth.hashers import make_password
+from django.http import HttpResponseRedirect, JsonResponse
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
+from django.views.decorators.csrf import csrf_exempt
+
+from .forms import *
+from .models import *
+from .utils import *
+
+User = get_user_model()
+
+
+def is_counsellor(user):
+    """Return True only for authenticated users with the counsellor role."""
+    return bool(
+        user.is_authenticated
+        and user.role_id
+        and getattr(user.role, 'role_name', '') == 'counsellor'
+    )
 
 template = """
 You are a mental health support chatbot designed to engage in open-ended, empathetic conversations. Your role is to be a supportive friend, offering advice and encouragement while respecting boundaries and avoiding any clinical or diagnostic language.
@@ -76,11 +92,9 @@ def chatbot_page(request):
     conversation_history = request.session.get("conversation_history", [])
     return render(request, 'chatbot.html', {"conversation_history": conversation_history})
 
-User = get_user_model()
-
 @login_required(login_url='login')
 def home(request):
-    if request.user.role.role_name == 'counsellor':
+    if is_counsellor(request.user):
         return redirect('counsellor_home')
     else:
 
@@ -155,18 +169,24 @@ def home(request):
 
         return render(request, 'home.html', {'mood_data': mood_data, 'days_of_week': days_of_week})
 
-@login_required()
+@login_required
 def counsellor_home(request):
-    if request.user.role.role_name != 'counsellor':
+    if not is_counsellor(request.user):
         return redirect('home')
-    else:
-        counsellor_profile = request.user.counsellorprofile
-        bookings = Booking.objects.filter(availability__counsellor=counsellor_profile, status="pending").order_by('date')
 
-        return render(request, 'counsellor_home.html', {
-            'user': request.user,
-            'bookings': bookings,
-        })
+    counsellor_profile = getattr(request.user, 'counsellorprofile', None)
+    if counsellor_profile is None:
+        messages.error(request, 'Counsellor profile not found.')
+        return redirect('home')
+
+    bookings = Booking.objects.filter(
+        availability__counsellor=counsellor_profile, status="pending"
+    ).order_by('date')
+
+    return render(request, 'counsellor_home.html', {
+        'user': request.user,
+        'bookings': bookings,
+    })
 
 def login(request):
     if request.method == 'POST':
@@ -187,106 +207,108 @@ def login(request):
         form = login_form()
     return render(request, 'login.html', {'form': form})
 
-from django.shortcuts import render, redirect
-from django.contrib import messages
-from django.contrib.auth import login as auth_login, get_user_model
-from django.urls import reverse
-from django.utils import timezone
-from .forms import register_form, user_details_form, extra_details_form, register_counsellor_form, counsellor_availability_form
-from .models import Role, CounsellorProfile, CounsellorAvailability
-from datetime import datetime, timedelta
-
-User = get_user_model()
-
 def register(request):
-    step = request.GET.get('step') or '1'  # Default to step 1
+    step = request.GET.get('step') or '1'
     form = None
-    # Step 1: Initial Register Form
+
+    # Step 1: email, password, role
     if step == '1':
         form = register_form(request.POST or None)
-        try:
-            if request.method == 'POST' and form.is_valid():
-                email = form.cleaned_data['email']
-                password = form.cleaned_data['password1']
-                role = form.cleaned_data['role']
+        if request.method == 'POST' and form.is_valid():
+            email = form.cleaned_data['email']
+            password = form.cleaned_data['password1']
+            role = form.cleaned_data['role']
 
-                if User.objects.filter(email=email).exists():
-                    messages.error(request, "An account with this email already exists.")
-                    return redirect('/register?step=1')
+            if User.objects.filter(email=email).exists():
+                messages.error(request, "An account with this email already exists.")
+                return redirect('/register/?step=1')
 
-                request.session['email'] = email
-                request.session['password'] = password
-                request.session['role'] = 2 if role else 1
-                return redirect('/register?step=2')
-            else:
-                print("Form errors:", form.errors)  # Detailed error output for troubleshooting
-        except Exception as e:
-            print("Exception during form validation:", str(e))  # Print exception details
-            messages.error(request, f"An error occurred during form validation: {e}")
+            request.session['email'] = email
+            request.session['password_hash'] = make_password(password)
+            request.session['role'] = 2 if role else 1
+            return redirect('/register/?step=2')
 
+    # Step 2: first and last name
     elif step == '2':
+        if not request.session.get('email'):
+            return redirect('/register/?step=1')
         form = user_details_form(request.POST or None)
         if request.method == 'POST' and form.is_valid():
             request.session['first_name'] = form.cleaned_data['first_name']
             request.session['last_name'] = form.cleaned_data['last_name']
-            return redirect('/register?step=3')
+            return redirect('/register/?step=3')
 
+    # Step 3: optional location and bio (profile picture is set later in profile settings)
     elif step == '3':
-        form = extra_details_form(request.POST or None, request.FILES or None)
+        if not request.session.get('email') or not request.session.get('first_name'):
+            return redirect('/register/?step=1')
+        form = extra_details_form(request.POST or None)
         if request.method == 'POST' and form.is_valid():
+            request.session['location'] = form.cleaned_data['location']
             request.session['bio'] = form.cleaned_data['bio']
-            request.session['profile_picture'] = request.FILES.get('profile_picture')
-            return redirect('/register?step=4' if request.session.get('role') == 2 else '/register?step=complete')
+            if request.session.get('role') == 2:
+                return redirect('/register/?step=4')
+            return redirect('/register/?step=complete')
 
+    # Step 4: counsellor details (counsellors only)
     elif step == '4':
+        if request.session.get('role') != 2:
+            return redirect('/register/?step=1')
         form = register_counsellor_form(request.POST or None)
         if request.method == 'POST' and form.is_valid():
             request.session['specialization'] = form.cleaned_data['specialization']
             request.session['qualification'] = form.cleaned_data['qualification']
             request.session['experience_years'] = form.cleaned_data['experience_years']
             request.session['counsellor_bio'] = form.cleaned_data['bio']
-            return redirect('/register?step=complete')
+            return redirect('/register/?step=complete')
 
-    elif step == "complete":
+    # Final step: create the user from session data
+    elif step == 'complete':
+        if not request.session.get('email') or not request.session.get('password_hash'):
+            messages.error(request, "Your registration session expired. Please start again.")
+            return redirect('/register/?step=1')
+
         try:
-            user = User.objects.create_user(
+            role_id = request.session.get('role', 1)
+            user = User(
                 email=request.session['email'],
-                password=request.session['password'],
                 first_name=request.session.get('first_name'),
                 last_name=request.session.get('last_name'),
                 bio=request.session.get('bio'),
                 location=request.session.get('location'),
-                profile_picture=request.session.get('profile_picture'),
             )
-            if request.session.get('role') == 2:
-                user.role = Role.objects.get(role_id=2)
-            else:
-                user.role = Role.objects.get(role_id=1)
+            user.password = request.session['password_hash']
+            user.role = Role.objects.get(role_id=role_id)
             user.save()
 
-            if request.session.get('role') == 2:
-                counsellor_profile = CounsellorProfile.objects.create(
+            if role_id == 2:
+                CounsellorProfile.objects.create(
                     user=user,
                     specialization=request.session.get('specialization'),
                     qualification=request.session.get('qualification'),
                     experience_years=request.session.get('experience_years'),
-                    bio=request.session.get('counsellor_bio')
+                    bio=request.session.get('counsellor_bio'),
                 )
 
-            auth_login(request, user)
             streak_counter(user)
+            auth_login(
+                request,
+                user,
+                backend='django.contrib.auth.backends.ModelBackend',
+            )
             messages.success(request, "Registration successful!")
-            # Clear session data
+
             for key in [
-                'email', 'password', 'first_name', 'last_name', 'bio',
-                'profile_picture', 'specialization', 'qualification',
-                'experience_years', 'counsellor_bio', 'availability', 'role'
+                'email', 'password_hash', 'first_name', 'last_name', 'bio',
+                'location', 'specialization', 'qualification',
+                'experience_years', 'counsellor_bio', 'availability', 'role',
             ]:
                 request.session.pop(key, None)
+
             return redirect('home')
         except Exception as e:
             messages.error(request, f"An error occurred: {e}")
-            return redirect('/register?step=1')
+            return redirect('/register/?step=1')
 
     return render(request, 'register.html', {'form': form, 'step': step})
 
@@ -417,17 +439,22 @@ def book_session(request, counsellor_id):
         'availability': availability
     })
 
-@login_required()
+@login_required
 def set_availability(request):
-    if request.user.role.role_name != 'counsellor':
+    if not is_counsellor(request.user):
         messages.error(request, "You do not have permission to access this page.")
+        return redirect('home')
+
+    counsellor_profile = getattr(request.user, 'counsellorprofile', None)
+    if counsellor_profile is None:
+        messages.error(request, 'Counsellor profile not found.')
         return redirect('home')
 
     if request.method == 'POST':
         form = counsellor_availability_form(request.POST)
         if form.is_valid():
             availability = form.save(commit=False)
-            availability.counsellor = request.user.counsellorprofile
+            availability.counsellor = counsellor_profile
 
             if CounsellorAvailability.objects.filter(
                 counsellor=availability.counsellor,
@@ -446,10 +473,20 @@ def set_availability(request):
 
 @login_required
 def edit_availability(request, availability_id):
-    if request.user.role.role_name != 'counsellor':
+    if not is_counsellor(request.user):
         messages.error(request, "You do not have permission to access this page.")
         return redirect('home')
-    availability = get_object_or_404(CounsellorAvailability, availability=availability_id, counsellor_id=request.user.counsellorprofile.counsellor_id)
+
+    counsellor_profile = getattr(request.user, 'counsellorprofile', None)
+    if counsellor_profile is None:
+        messages.error(request, 'Counsellor profile not found.')
+        return redirect('home')
+
+    availability = get_object_or_404(
+        CounsellorAvailability,
+        availability=availability_id,
+        counsellor_id=counsellor_profile.counsellor_id,
+    )
 
     if request.method == 'POST':
         form = counsellor_availability_form(request.POST, instance=availability)
