@@ -44,7 +44,7 @@ class User(AbstractBaseUser, PermissionsMixin):
     first_name = models.CharField(max_length=30)
     last_name = models.CharField(max_length=30)
     role = models.ForeignKey('Role', on_delete=models.SET_NULL, null=True)
-    profile_picture = models.ImageField(upload_to='profile_pictures/', blank=True, null=True,default='default.png')
+    profile_picture = models.ImageField(upload_to='profile_pictures/', blank=True, null=True)
     bio = models.TextField(blank=True, null=True)
     location = models.CharField(max_length=100, blank=True, null=True)
     login_streak = models.IntegerField(default=0)

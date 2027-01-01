@@ -104,28 +104,28 @@ def home(request):
 
         if request.method == 'POST':
             mood_value = request.POST.get('mood_value')
-            if mood_value:
-                current_hour = timezone.localtime().hour
-                time_period = None
-                if 0 <= current_hour < 12:
-                    time_period = 'morning'
-                elif 12 <= current_hour < 17:
-                    time_period = 'afternoon'
-                elif 17 <= current_hour < 24:
-                    time_period = 'evening'
+            try:
+                mood = int(mood_value)
+            except (TypeError, ValueError):
+                mood = None
 
-                if time_period:
-                    if not MoodTracking.objects.filter(
-                        user=request.user,
-                        timestamp__date=today,
-                        timestamp__hour__gte=current_hour - 3
-                    ).exists():
-                        MoodTracking.objects.create(user=request.user, mood=int(mood_value), timestamp=timezone.now())
-                        messages.success(request, 'Mood tracked successfully.')
-                    else:
-                        messages.warning(request, 'You have already tracked your mood for this time period.')
-                else:
-                    messages.error(request, 'Invalid time period.')
+            if mood is None or not 1 <= mood <= 5:
+                messages.error(request, 'Please choose a mood between 1 and 5.')
+                return redirect('home')
+
+            now = timezone.now()
+            period, period_start, period_end = mood_period_bounds(now)
+            if period is None:
+                messages.error(request, 'Invalid time period.')
+            elif MoodTracking.objects.filter(
+                user=request.user,
+                timestamp__gte=period_start,
+                timestamp__lt=period_end,
+            ).exists():
+                messages.warning(request, 'You have already tracked your mood for this time period.')
+            else:
+                MoodTracking.objects.create(user=request.user, mood=mood)
+                messages.success(request, 'Mood tracked successfully.')
             return redirect('home')
 
         mood_entries = MoodTracking.objects.filter(
@@ -147,25 +147,18 @@ def home(request):
         day_names = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 
         for entry in mood_entries:
-            day = entry.timestamp.date()
-            day_name = day_names[day.weekday()]
-            hour = entry.timestamp.hour
+            local_dt = timezone.localtime(entry.timestamp)
+            day_name = day_names[local_dt.weekday()]
+            period = mood_period_for_hour(local_dt.hour)
 
-            if 0 <= hour < 12:
-                period = 'morning'
-            elif 12 <= hour < 17:
-                period = 'afternoon'
-            elif 17 <= hour < 24:
-                period = 'evening'
-            else:
+            if period is None or day_name not in mood_data:
                 continue
 
-            if day_name in mood_data:
-                if mood_data[day_name][period] is None:
-                    mood_data[day_name][period] = {
-                        'mood': entry.mood,
-                        'color': mood_colors[entry.mood]
-                    }
+            if mood_data[day_name][period] is None:
+                mood_data[day_name][period] = {
+                    'mood': entry.mood,
+                    'color': mood_colors.get(entry.mood, '#FFFFFF'),
+                }
 
         return render(request, 'home.html', {'mood_data': mood_data, 'days_of_week': days_of_week})
 

@@ -4,7 +4,7 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from .models import CounsellorProfile, Role, User
+from .models import CounsellorProfile, MoodTracking, Role, User
 
 
 class AuthTests(TestCase):
@@ -151,3 +151,82 @@ class AuthTests(TestCase):
         self.client.force_login(counsellor)
         response = self.client.get(reverse('home'))
         self.assertRedirects(response, reverse('counsellor_home'))
+
+
+class MoodTrackingTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email='mood@example.com',
+            password='testpass123',
+            first_name='Mood',
+            last_name='User',
+            role=Role.objects.get(role_id=1),
+        )
+        self.client.force_login(self.user)
+
+    def test_records_mood(self):
+        response = self.client.post(reverse('home'), {'mood_value': '4'})
+        self.assertRedirects(response, reverse('home'))
+        self.assertEqual(MoodTracking.objects.filter(user=self.user).count(), 1)
+        self.assertEqual(MoodTracking.objects.get(user=self.user).mood, 4)
+
+    def test_duplicate_mood_in_same_period_ignored(self):
+        self.client.post(reverse('home'), {'mood_value': '4'})
+        self.client.post(reverse('home'), {'mood_value': '2'})
+        self.assertEqual(MoodTracking.objects.filter(user=self.user).count(), 1)
+        self.assertEqual(MoodTracking.objects.get(user=self.user).mood, 4)
+
+    def test_invalid_mood_rejected(self):
+        self.client.post(reverse('home'), {'mood_value': '9'})
+        self.client.post(reverse('home'), {'mood_value': 'abc'})
+        self.assertEqual(MoodTracking.objects.filter(user=self.user).count(), 0)
+
+    def test_home_context_contains_mood_grid(self):
+        MoodTracking.objects.create(user=self.user, mood=5)
+        response = self.client.get(reverse('home'))
+        self.assertEqual(response.status_code, 200)
+        mood_data = response.context['mood_data']
+        self.assertEqual(len(mood_data), 7)
+        entries = [
+            value
+            for periods in mood_data.values()
+            for value in periods.values()
+            if value is not None
+        ]
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0]['mood'], 5)
+        self.assertEqual(entries[0]['color'], '#32CD32')
+
+
+class ProfileTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email='profile@example.com',
+            password='testpass123',
+            first_name='Old',
+            last_name='Name',
+            role=Role.objects.get(role_id=1),
+        )
+        self.client.force_login(self.user)
+
+    def test_profile_picture_is_blank_by_default(self):
+        self.assertFalse(self.user.profile_picture)
+
+    def test_details_page_loads_with_default_image(self):
+        response = self.client.get(reverse('user_details'))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'default-profile.png')
+
+    def test_update_profile_details(self):
+        response = self.client.post(reverse('user_details'), {
+            'first_name': 'New',
+            'last_name': 'Person',
+            'email': 'profile@example.com',
+            'location': 'Newplace',
+            'bio': 'Updated bio',
+        })
+        self.assertRedirects(response, reverse('home'))
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.first_name, 'New')
+        self.assertEqual(self.user.location, 'Newplace')
+        self.assertEqual(self.user.bio, 'Updated bio')
