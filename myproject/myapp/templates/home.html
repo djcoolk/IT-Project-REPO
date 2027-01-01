@@ -1,157 +1,84 @@
+{% extends "main.html" %}
+{% block content %}
 {% load static %}
 
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Wellness Whisper</title>
-  <style>
-    body {
-      font-family: Georgia, serif;
-      margin: 0;
-      padding: 0;
-      background-color: #f5f7fa;
-      color: #333;
-    }
-
-    .header, .navbar, .main-banner, .services {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 20px;
-    }
-
-    .header {
-      background-color: #fff;
-      box-shadow: 0 2px 5px rgba(0, 0, 0, 0.1);
-    }
-
-    .navbar a {
-      margin: 0 15px;
-      color: #2a2e66;
-      text-decoration: none;
-      font-weight: bold;
-    }
-
-    .navbar a:hover {
-      color: #4a82d1;
-    }
-
-    /* Main Banner with Background Image */
-    .main-banner {
-      background-image: url({% static   '/image/home_img.jpg'%});
-      background-size: cover;
-      background-position: center;
-      background-repeat: no-repeat;
-      color: navy; /* Change text color to blue */
-      padding: 100px 20px;
-      flex-direction: column;
-      text-align: center;
-      border-radius: 12px;
-      margin: 30px;
-      box-shadow: 0 4px 15px rgba(0, 0, 0, 0.2);
-}
-
-
-    .main-banner h1 {
-      font-size: 48px;
-      font-weight: bold;
-      margin-bottom: 10px;
-    }
-
-    .cta-button {
-      background-color: #4a82d1;
-      color: #fff;
-      padding: 15px 30px;
-      border-radius: 25px;
-      text-decoration: none;
-      font-size: 18px;
-      font-weight: bold;
-      transition: background-color 0.3s, box-shadow 0.3s;
-    }
-
-    .cta-button:hover {
-      background-color: #3a6aad;
-      box-shadow: 0 4px 10px rgba(0, 0, 0, 0.15);
-    }
-
-    .services {
-      flex-wrap: wrap;
-      gap: 20px;
-      padding: 40px 20px;
-    }
-
-    /* Service Box Styling */
-    .service-box {
-      background-color: #fff;
-      border-radius: 12px;
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
-      width: 200px;
-      text-align: center;
-      padding: 20px;
-      transition: transform 0.2s, box-shadow 0.2s;
-    }
-
-    .service-box:hover {
-      transform: translateY(-5px);
-      box-shadow: 0 4px 10px rgba(0, 0, 0, 0.2);
-    }
-
-    .service-title {
-      font-size: 18px;
-      margin: 15px 0;
-      color: #2a2e66;
-    }
-
-    .service-desc {
-      font-size: 14px;
-      color: #777;
-    }
-  </style>
-</head>
-<body>
-
-  <!-- Header Section -->
-  <div class="header">
-    <div class="navbar">
-      <a href="#">Wellness Whisper</a>
-      <a href="#">Services</a>
-      <a href="#">About Us</a>
-      <a href="{% url 'login' %}">Login</a>
-    </div>
-  </div>
-
-   <!-- Main Banner -->
-  <div class="main-banner">
-    <h1>Wellness Whisper</h1>
+<div class="main-banner text-center text-white p-5 rounded mb-4" style="background: linear-gradient(to right, #4a82d1, #3a6aad);">
+    <h1>Welcome to Wellness Whisper</h1>
     <p>Your Journey to Inner Peace Starts Here</p>
-    <a href="{% url 'register' %}"
-       class="cta-button">Get Started
-    </a><!-- Directs to register.html -->
-  </div>
+    <a href="{% url 'professionals' %}" class="btn btn-primary mt-3">Book a session now</a>
+</div>
 
+<div class="container mt-4">
+    <div class="row">
+        <div class="col-md-6">
+            <div class="card mb-4">
+                <div class="card-header bg-primary text-white">
+                    <h5>Track Your Mood Now!</h5>
+                </div>
+                <div class="card-body">
+                    <form method="POST">
+                        {% csrf_token %}
+                        <label for="mood_value">How do you feel?</label>
+                        <select name="mood_value" id="mood_value" class="form-select">
+                            <option value="1">Very Bad 😞</option>
+                            <option value="2">Below Average 😕</option>
+                            <option value="3">Neutral 😊</option>
+                            <option value="4">Happy 😁</option>
+                            <option value="5">Excellent 🥳</option>
+                        </select>
+                        <button type="submit" class="btn btn-primary mt-2">Track Mood</button>
+                    </form>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-6">
+            <div class="card mb-4">
+                <div class="card-header bg-primary text-white">
+                    <h5>Your Mood Tracking for the Current Week</h5>
+                </div>
+                <div class="card-body">
+                    <table class="table">
+                        <thead>
+                            <tr>
+                                <th>Day</th>
+                                <th>Morning</th>
+                                <th>Afternoon</th>
+                                <th>Evening</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for day, periods in mood_data.items %}
+                            <tr>
+                                <td>{{ day }}</td>
+                                <td>
+                                    {% if periods.morning %}
+                                        <div class="mood-circle" style="background-color: {{ periods.morning.color }};"></div>
+                                    {% else %}
+                                        <div class="mood-circle bg-white border"></div>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    {% if periods.afternoon %}
+                                        <div class="mood-circle" style="background-color: {{ periods.afternoon.color }};"></div>
+                                    {% else %}
+                                        <div class="mood-circle bg-white border"></div>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    {% if periods.evening %}
+                                        <div class="mood-circle" style="background-color: {{ periods.evening.color }};"></div>
+                                    {% else %}
+                                        <div class="mood-circle bg-white border"></div>
+                                    {% endif %}
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
 
-
-  <!-- Services Section -->
-  <div class="services">
-    <div class="service-box" style="background-color: #b2dfdb;">
-      <h3 class="service-title">Instant Video Consultation</h3>
-      <p class="service-desc">Connect within 60 seconds.</p>
-    </div>
-    <div class="service-box" style="background-color: #ffecb3;">
-      <h3 class="service-title">Find the Right Therapist</h3>
-      <p class="service-desc">Book your appointment now.</p>
-    </div>
-    <div class="service-box" style="background-color: #f8bbd0;">
-      <h3 class="service-title">24/7 Support</h3>
-      <p class="service-desc">Get help whenever you need it.</p>
-    </div>
-    <div class="service-box" style="background-color: #bbdefb;">
-      <h3 class="service-title">Progress Tracking</h3>
-      <p class="service-desc">Monitor your mental health journey.</p>
-    </div>
-  </div>
-
-</body>
-</html>
+{% endblock %}

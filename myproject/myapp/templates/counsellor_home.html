@@ -1,0 +1,86 @@
+{% extends "main.html" %}
+{% load static %}
+{% block title %}Counsellor Dashboard - Wellness Whisper{% endblock %}
+
+{% block content %}
+<div class="container">
+    <!-- Profile Section -->
+    <div class="row mb-4">
+        <div class="col-md-4">
+            <div class="card shadow-sm" style="border-radius: 15px;">
+                <div class="card-header bg-primary text-white" style="border-radius: 15px 15px 0 0;">
+                    <h5>{{ user.first_name }}'s Profile</h5>
+                </div>
+                <div class="card-body text-center">
+                    {% if user.profile_picture %}
+                        <img src="{{ user.profile_picture.url }}" alt="Profile Picture" class="rounded-circle mb-3" style="width: 100px; height: 100px;">
+                    {% else %}
+                        <img src="{% static 'images/default-profile.png' %}" alt="Default Profile Picture" class="rounded-circle mb-3" style="width: 100px; height: 100px;">
+                    {% endif %}
+                    <h6>Specialization: {{ user.counsellorprofile.specialization }}</h6>
+                    <p>{{ user.counsellorprofile.bio|default:"No bio available" }}</p>
+                    <p><strong>Qualification:</strong> {{ user.counsellorprofile.qualification }}</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Availability Section -->
+        <div class="col-md-8">
+            <div class="card shadow-sm" style="border-radius: 15px;">
+                <div class="card-header bg-primary text-white" style="border-radius: 15px 15px 0 0;">
+                    <h5>My Availability</h5>
+                </div>
+                <div class="card-body">
+                    {% if user.counsellorprofile.availability.all %}
+                        <ul class="list-group">
+                            {% for slot in user.counsellorprofile.availability.all %}
+                                <li class="list-group-item d-flex justify-content-between align-items-center">
+                                    <span>{{ slot.date }} - {{ slot.start_time }} for {{ slot.duration }}</span>
+                                    <a href="{% url 'edit_availability' slot.availability %}" class="btn btn-sm btn-outline-primary">Edit</a>
+                                </li>
+                            {% endfor %}
+                        </ul>
+                    {% else %}
+                        <p>No availability set. <a href="{% url 'set_availability' %}">Set Availability</a></p>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Upcoming Bookings Section -->
+    <div class="card shadow-sm mb-4" style="border-radius: 15px;">
+        <div class="card-header bg-primary text-white" style="border-radius: 15px 15px 0 0;">
+            <h5>Upcoming Bookings</h5>
+        </div>
+        <div class="card-body">
+            {% if bookings %}
+                <ul class="list-group">
+                    {% for booking in bookings %}
+                        <li class="list-group-item">
+                            <div class="d-flex justify-content-between align-items-center">
+                                <div>
+                                    <strong>{{ booking.user.first_name }} {{ booking.user.last_name }}</strong><br>
+                                    <small>Date: {{ booking.date|date:"jS F Y" }} | Time: {{ booking.availability.start_time }}</small>
+                                </div>
+                                <div>
+                                    <!-- Cancel Button -->
+                                    <form method="post" action="{% url 'counsellor_cancel_booking' booking.booking_id %}" style="display:inline;">
+                                        {% csrf_token %}
+                                        <button type="submit" class="btn btn-outline-danger btn-sm">Cancel</button>
+                                    </form>
+
+                                    <!-- Rebook Button -->
+                                    <a href="{% url 'counsellor_rebook' booking.booking_id %}" class="btn btn-outline-primary btn-sm">Rebook</a>
+                                </div>
+                            </div>
+                        </li>
+                    {% endfor %}
+                </ul>
+            {% else %}
+                <p>No upcoming bookings.</p>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endblock %}
