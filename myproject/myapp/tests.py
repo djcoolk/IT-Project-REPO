@@ -1,5 +1,7 @@
 from datetime import timedelta
+import re
 
+from django.core import mail
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -458,3 +460,65 @@ class BookingTests(TestCase):
             reverse('edit_availability', args=[self.slot2.availability])
         )
         self.assertEqual(response.status_code, 200)
+
+
+class PasswordResetTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email='reset@example.com',
+            password='oldpass123',
+            first_name='Reset',
+            last_name='User',
+            role=Role.objects.get(role_id=1),
+        )
+
+    def _get_reset_link(self):
+        self.client.post(reverse('password_reset'), {'email': self.user.email})
+        self.assertEqual(len(mail.outbox), 1)
+        match = re.search(r'/reset/[^\s]+', mail.outbox[0].body)
+        self.assertIsNotNone(match)
+        return match.group(0).rstrip('.')
+
+    def test_reset_request_unknown_email_sends_nothing(self):
+        response = self.client.post(
+            reverse('password_reset'), {'email': 'nobody@example.com'}
+        )
+        self.assertRedirects(response, reverse('password_reset_done'))
+        self.assertEqual(len(mail.outbox), 0)
+
+    def _get_set_password_url(self):
+        link = self._get_reset_link()
+        response = self.client.get(link, follow=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'new_password1')
+        if response.redirect_chain:
+            return response.redirect_chain[-1][0]
+        return link
+
+    def test_full_password_reset_flow(self):
+        set_url = self._get_set_password_url()
+        response = self.client.post(set_url, {
+            'new_password1': 'newpass456',
+            'new_password2': 'newpass456',
+        }, follow=True)
+        self.assertRedirects(response, reverse('password_reset_complete'))
+
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password('newpass456'))
+        self.assertFalse(
+            self.client.login(email=self.user.email, password='oldpass123')
+        )
+        self.assertTrue(
+            self.client.login(email=self.user.email, password='newpass456')
+        )
+
+    def test_mismatched_passwords_show_error(self):
+        set_url = self._get_set_password_url()
+        response = self.client.post(set_url, {
+            'new_password1': 'newpass456',
+            'new_password2': 'different789',
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.context['form'].errors)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password('oldpass123'))

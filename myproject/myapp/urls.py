@@ -6,7 +6,7 @@ from django.conf.urls.static import static
 from .views import logout_view
 
 urlpatterns = [
-    path('', views.home, name='home'),
+    path('', views.home),
     path('home/', views.home, name='home'),
     path('login/', views.login, name= 'login'),
     path('register/', views.register, name= 'register'),
