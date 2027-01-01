@@ -9,8 +9,6 @@ from django.urls import reverse
 
 from .models import *
 from django.views.decorators.csrf import csrf_exempt
-from langchain_ollama import OllamaLLM
-from langchain_core.prompts import ChatPromptTemplate
 from django.http import JsonResponse, HttpResponseRedirect
 import json
 from .forms import *
@@ -28,19 +26,26 @@ When responding, acknowledge the user's emotions and experiences. Offer gentle a
 
 Response:
 """
-model = OllamaLLM(model="llama3.2")
-prompt = ChatPromptTemplate.from_template(template)
-chain = prompt | model
-
-# Store conversation context globally (consider database or session storage in production)
+# The chatbot dependencies (langchain/ollama) are loaded lazily so the rest of
+# the site can run without them. Revisit when the chatbot stage is implemented.
 
 
 @csrf_exempt
 def chatbot_response(request):
+    if request.method != 'POST':
+        return JsonResponse({'response': 'Invalid request.'}, status=400)
+
+    try:
+        from langchain_ollama import OllamaLLM
+        from langchain_core.prompts import ChatPromptTemplate
+    except ImportError:
+        return JsonResponse({'response': 'Chatbot is temporarily unavailable.'})
 
     # Ensure conversation history is in the session
     if "conversation_history" not in request.session:
         request.session["conversation_history"] = []
+
+    chain = ChatPromptTemplate.from_template(template) | OllamaLLM(model="llama3.2")
 
     if request.method == 'POST':
         # Parse the JSON body
@@ -52,7 +57,10 @@ def chatbot_response(request):
             [f"User: {msg['user']}\nAI: {msg['bot']}" for msg in request.session["conversation_history"]])
 
         # Generate a response from the model
-        result = chain.invoke({"context": context, "user_input": user_input})
+        try:
+            result = chain.invoke({"context": context, "user_input": user_input})
+        except Exception:
+            return JsonResponse({'response': 'Chatbot is temporarily unavailable.'})
 
         # Append the user and bot messages to the conversation history
         request.session["conversation_history"].append({"user": user_input, "bot": result})
