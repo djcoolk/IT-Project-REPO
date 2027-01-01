@@ -95,5 +95,6 @@ python manage.py test myapp
   `EMAIL_BACKEND` is the console backend. Configure Gmail SMTP (or another
   provider) in `.env` to send real email.
 - Profile pictures are stored under `myproject/media/`.
-- For a production-like setup (Gunicorn + nginx, `DEBUG=False`, static files),
-  see the deployment notes added later in the project.
+- For a server setup (Gunicorn + systemd + nginx, `DEBUG=False`, HTTPS flags,
+  static/media handling), see [DEPLOYMENT.md](DEPLOYMENT.md) and the templates in
+  `deploy/`.
