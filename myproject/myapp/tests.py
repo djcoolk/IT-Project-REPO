@@ -7,6 +7,7 @@ from unittest.mock import patch
 import requests
 from django.core import mail
 from django.core.cache import cache
+from django.core.management import call_command
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -1022,3 +1023,51 @@ class QAPolishTests(TestCase):
         self.assertEqual(booking.availability, self.slot1)
         past_slot.refresh_from_db()
         self.assertTrue(past_slot.is_available)
+
+
+class SeedDummyDataTests(TestCase):
+    def test_seed_creates_accounts_and_demo_data(self):
+        call_command('seed_dummy_data')
+
+        self.assertEqual(User.objects.filter(role_id=1).count(), 5)
+        self.assertEqual(User.objects.filter(role_id=2).count(), 3)
+        self.assertEqual(CounsellorProfile.objects.count(), 3)
+        self.assertEqual(CounsellorAvailability.objects.count(), 12)
+        self.assertEqual(Booking.objects.filter(status='pending').count(), 5)
+        self.assertEqual(
+            CounsellorAvailability.objects.filter(is_available=False).count(), 5
+        )
+        self.assertEqual(
+            CounsellorAvailability.objects.filter(is_available=True).count(), 7
+        )
+        self.assertGreater(MoodTracking.objects.count(), 0)
+        self.assertTrue(
+            Booking.objects.filter(date__gte=timezone.localdate()).count() == 5
+        )
+
+        self.assertTrue(
+            self.client.login(email='alice@example.com', password='password123')
+        )
+        self.client.logout()
+        self.assertTrue(
+            self.client.login(email='ama@example.com', password='password123')
+        )
+
+    def test_seed_is_idempotent(self):
+        call_command('seed_dummy_data')
+        first_counts = (
+            User.objects.count(),
+            CounsellorProfile.objects.count(),
+            CounsellorAvailability.objects.count(),
+            Booking.objects.count(),
+            MoodTracking.objects.count(),
+        )
+        call_command('seed_dummy_data')
+        second_counts = (
+            User.objects.count(),
+            CounsellorProfile.objects.count(),
+            CounsellorAvailability.objects.count(),
+            Booking.objects.count(),
+            MoodTracking.objects.count(),
+        )
+        self.assertEqual(first_counts, second_counts)
