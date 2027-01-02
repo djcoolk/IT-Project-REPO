@@ -90,6 +90,7 @@
     .mood-very-sad { background-color: red; }
 
 </style>
+{% block extra_css %}{% endblock %}
 
 </head>
 <body>
@@ -109,5 +110,6 @@
         {% endblock %}
     </div>
     <script src="{% static 'bootstrap-5.3.3-dist/js/bootstrap.bundle.min.js' %}"></script>
+    {% block extra_js %}{% endblock %}
 </body>
 </html>

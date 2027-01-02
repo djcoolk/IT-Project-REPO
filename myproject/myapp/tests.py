@@ -580,6 +580,7 @@ class ChatbotDiscoveryTests(TestCase):
                     'data': [
                         {'id': 'llama-3.1-8b-instant'},
                         {'id': 'whisper-large-v3'},
+                        {'id': 'canopylabs/orpheus-v1-english'},
                     ]
                 })
             raise AssertionError(f'Unexpected URL: {url}')
@@ -790,6 +791,9 @@ class ChatbotViewTests(TestCase):
         self.assertEqual(response.context['selected_model'], 'local::llama3.2')
         self.assertContains(response, 'Auto (local first)')
         self.assertContains(response, 'llama3.2')
+        # The chat JavaScript lives in the extra_js block of the base template.
+        self.assertContains(response, 'chatbot_response/')
+        self.assertContains(response, 'const chatbox')
 
     @patch('myapp.views.discover_models', return_value=[LOCAL_MODEL])
     def test_page_resets_selection_when_model_no_longer_available(

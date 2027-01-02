@@ -103,7 +103,7 @@ def _headers(provider):
 def _is_chat_model(model_id):
     """Hide non-chat models (speech, embeddings, ...) from cloud lists."""
     lowered = model_id.lower()
-    ignored = ('whisper', 'tts', 'embed', 'moderation', 'guard')
+    ignored = ('whisper', 'tts', 'orpheus', 'embed', 'moderation', 'guard')
     return not any(part in lowered for part in ignored)
 
 
