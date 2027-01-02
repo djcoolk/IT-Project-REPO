@@ -1,5 +1,6 @@
 {% extends 'main.html' %}
 {% load static %}
+{% load custom_filters %}
 {% block content %}
 <div class="container mt-5">
     <h2>Your Upcoming Bookings</h2>
@@ -50,8 +51,8 @@
                                 <div>
                                     <strong>Counsellor:</strong> {{ booking.availability.counsellor.user.first_name }} {{ booking.availability.counsellor.user.last_name }}<br>
                                     <strong>Date:</strong> {{ booking.availability.date|date:"j F Y" }}<br>
-                                    <strong>Time Slot:</strong> {{ booking.availability.start_time }}<br>
-                                    <strong>Duration:</strong> {{ booking.availability.duration }}<br>
+                                    <strong>Time Slot:</strong> {{ booking.availability.start_time|time:"H:i" }}<br>
+                                    <strong>Duration:</strong> {{ booking.availability.duration|format_duration }}<br>
                                     <strong>Status:</strong> {{ booking.status }}<br>
                                 </div>
                             </div>

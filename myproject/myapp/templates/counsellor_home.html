@@ -1,5 +1,6 @@
 {% extends "main.html" %}
 {% load static %}
+{% load custom_filters %}
 {% block title %}Counsellor Dashboard - Wellness Whisper{% endblock %}
 
 {% block content %}
@@ -35,7 +36,7 @@
                         <ul class="list-group">
                             {% for slot in user.counsellorprofile.availability.all %}
                                 <li class="list-group-item d-flex justify-content-between align-items-center">
-                                    <span>{{ slot.date }} - {{ slot.start_time }} for {{ slot.duration }}</span>
+                                    <span>{{ slot.date|date:"j F Y" }} - {{ slot.start_time|time:"H:i" }} for {{ slot.duration|format_duration }}</span>
                                     <a href="{% url 'edit_availability' slot.availability %}" class="btn btn-sm btn-outline-primary">Edit</a>
                                 </li>
                             {% endfor %}
@@ -61,7 +62,7 @@
                             <div class="d-flex justify-content-between align-items-center">
                                 <div>
                                     <strong>{{ booking.user.first_name }} {{ booking.user.last_name }}</strong><br>
-                                    <small>Date: {{ booking.date|date:"jS F Y" }} | Time: {{ booking.availability.start_time }}</small>
+                                    <small>Date: {{ booking.date|date:"jS F Y" }} | Time: {{ booking.availability.start_time|time:"H:i" }}</small>
                                 </div>
                                 <div>
                                     <!-- Cancel Button -->

@@ -11,6 +11,7 @@
         <h3 class="mb-4" style="color: #004080; font-weight: normal;">Log In</h3>
         <form method="POST">
             {% csrf_token %}
+            {% if request.GET.next %}<input type="hidden" name="next" value="{{ request.GET.next }}">{% endif %}
             {{ form.as_p }}
             <button type="submit" class="btn btn-primary w-100 mb-3" style="background-color: #4a82d1; border-color: #4a82d1; border-radius: 25px;">Sign In</button>
             <div class="mt-2">

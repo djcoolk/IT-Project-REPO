@@ -11,10 +11,12 @@ from django.contrib.auth import (
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.hashers import make_password
 from django.db import transaction
+from django.db.models import Prefetch
 from django.http import HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.http import url_has_allowed_host_and_scheme
 
 from .chatbot import (
     ChatbotUnavailable,
@@ -210,6 +212,13 @@ def login(request):
                 streak_counter(user)
                 auth_login(request, user)  # Log the user in
                 messages.success(request, 'log in successful.')
+                next_url = request.POST.get('next') or request.GET.get('next')
+                if next_url and url_has_allowed_host_and_scheme(
+                    next_url,
+                    allowed_hosts={request.get_host()},
+                    require_https=request.is_secure(),
+                ):
+                    return redirect(next_url)
                 return redirect('home')  # Redirect to home after successful login
             else:
                 # error message
@@ -351,8 +360,15 @@ def video_call(request):
 
 @login_required
 def professionals(request):
+    today = timezone.localdate()
     counsellors = CounsellorProfile.objects.select_related('user').prefetch_related(
-        'availability'
+        Prefetch(
+            'availability',
+            queryset=CounsellorAvailability.objects.filter(
+                date__gte=today
+            ).order_by('date', 'start_time'),
+            to_attr='upcoming_availability',
+        )
     )
     return render(request, 'professionals.html', {'counsellors': counsellors})
 
@@ -413,9 +429,10 @@ def user_rebook(request, booking_id):
         user=request.user,
     )
     counsellor = booking.availability.counsellor
+    today = timezone.localdate()
     available_slots = (
         CounsellorAvailability.objects.filter(
-            counsellor=counsellor, is_available=True
+            counsellor=counsellor, is_available=True, date__gte=today
         )
         .exclude(availability=booking.availability_id)
         .order_by('date', 'start_time')
@@ -434,6 +451,7 @@ def user_rebook(request, booking_id):
                     availability=new_availability_id,
                     counsellor=counsellor,
                     is_available=True,
+                    date__gte=today,
                 )
             except (CounsellorAvailability.DoesNotExist, ValueError, TypeError):
                 messages.error(request, "Please choose an available slot.")
@@ -463,9 +481,10 @@ def user_rebook(request, booking_id):
 @login_required
 def book_session(request, counsellor_id):
     counsellor = get_object_or_404(CounsellorProfile, counsellor_id=counsellor_id)
-    availability = counsellor.availability.filter(is_available=True).order_by(
-        'date', 'start_time'
-    )
+    today = timezone.localdate()
+    availability = counsellor.availability.filter(
+        is_available=True, date__gte=today
+    ).order_by('date', 'start_time')
 
     if request.method == 'POST':
         session_id = request.POST.get('session_id')
@@ -476,6 +495,7 @@ def book_session(request, counsellor_id):
                         availability=session_id,
                         counsellor=counsellor,
                         is_available=True,
+                        date__gte=today,
                     )
                 )
             except (CounsellorAvailability.DoesNotExist, ValueError, TypeError):
@@ -558,9 +578,21 @@ def edit_availability(request, availability_id):
     if request.method == 'POST':
         form = counsellor_availability_form(request.POST, instance=availability)
         if form.is_valid():
-            form.save()
-            messages.success(request, 'Availability updated successfully.')
-            return redirect('counsellor_home')
+            duplicate = (
+                CounsellorAvailability.objects.filter(
+                    counsellor=counsellor_profile,
+                    date=form.cleaned_data['date'],
+                    start_time=form.cleaned_data['start_time'],
+                )
+                .exclude(availability=availability.availability)
+                .exists()
+            )
+            if duplicate:
+                form.add_error(None, 'You already have a slot at this date and time.')
+            else:
+                form.save()
+                messages.success(request, 'Availability updated successfully.')
+                return redirect('counsellor_home')
         else:
             messages.error(request, 'Please correct the errors below.')
     else:
@@ -583,9 +615,10 @@ def counsellor_rebook(request, booking_id):
         booking_id=booking_id,
         availability__counsellor=counsellor_profile,
     )
+    today = timezone.localdate()
     available_slots = (
         CounsellorAvailability.objects.filter(
-            counsellor=counsellor_profile, is_available=True
+            counsellor=counsellor_profile, is_available=True, date__gte=today
         )
         .exclude(availability=booking.availability_id)
         .order_by('date', 'start_time')
@@ -604,6 +637,7 @@ def counsellor_rebook(request, booking_id):
                     availability=new_availability_id,
                     counsellor=counsellor_profile,
                     is_available=True,
+                    date__gte=today,
                 )
             except (CounsellorAvailability.DoesNotExist, ValueError, TypeError):
                 messages.error(request, "Please choose an available slot.")

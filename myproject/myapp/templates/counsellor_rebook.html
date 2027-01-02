@@ -1,4 +1,5 @@
 {% extends "main.html" %}
+{% load custom_filters %}
 {% block title %}Rebook Session{% endblock %}
 {% block content %}
 <div class="container mt-5">
@@ -9,7 +10,7 @@
             <label for="new_availability">Select New Slot:</label>
             <select id="new_availability" name="new_availability" class="form-select" required>
                 {% for slot in available_slots %}
-                    <option value="{{ slot.availability }}"> {{ slot.date|date:"jS F Y" }} - {{ slot.start_time }} for {{ slot.duration }}</option>
+                    <option value="{{ slot.availability }}"> {{ slot.date|date:"jS F Y" }} - {{ slot.start_time|time:"H:i" }} for {{ slot.duration|format_duration }}</option>
                 {% endfor %}
             </select>
         </div>

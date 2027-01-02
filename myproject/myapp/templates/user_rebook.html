@@ -1,10 +1,11 @@
 {% extends "main.html" %}
 {% load static %}
+{% load custom_filters %}
 
 {% block content %}
 <div class="container mt-5">
     <h2>Reschedule Booking</h2>
-    <p>Current Slot: {{ booking.availability.date|date:"j F Y" }} at {{ booking.availability.start_time }}</p>
+    <p>Current Slot: {{ booking.availability.date|date:"j F Y" }} at {{ booking.availability.start_time|time:"H:i" }}</p>
     
     <form method="POST">
         {% csrf_token %}
@@ -12,7 +13,7 @@
             <label for="new_availability">Choose a new time slot:</label>
             <select name="new_availability" id="new_availability" class="form-select">
                 {% for slot in available_slots %}
-                    <option value="{{ slot.availability }}"> {{ slot.date|date:"jS F Y" }} - {{ slot.start_time }} for {{ slot.duration }}</option>
+                    <option value="{{ slot.availability }}"> {{ slot.date|date:"jS F Y" }} - {{ slot.start_time|time:"H:i" }} for {{ slot.duration|format_duration }}</option>
                 {% endfor %}
             </select>
         </div>

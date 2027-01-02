@@ -2,6 +2,7 @@ from django import forms
 from django.contrib.auth.forms import UserCreationForm
 from django.contrib.auth import get_user_model
 from datetime import timedelta
+from django.utils import timezone
 from .models import *
 
 User = get_user_model()
@@ -134,6 +135,12 @@ class counsellor_availability_form(forms.ModelForm):
         widget=forms.DateInput(attrs={'type': 'date', 'class': 'form-control'}),
         label="Date"
     )
+
+    def clean_date(self):
+        date = self.cleaned_data.get('date')
+        if date and date < timezone.localdate():
+            raise forms.ValidationError('Please choose today or a future date.')
+        return date
 
 class SaveUserDetails(forms.ModelForm):
     class Meta:

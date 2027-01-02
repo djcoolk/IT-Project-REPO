@@ -1,5 +1,6 @@
 {% extends 'main.html' %}
 {% load static %}
+{% load custom_filters %}
 
 {% block title %}Meet Our Counsellors{% endblock %}
 
@@ -43,11 +44,11 @@
                                 </tr>
                             </thead>
                             <tbody>
-                                {% for availability in counsellor.availability.all %}
+                                {% for availability in counsellor.upcoming_availability %}
                                 <tr>
                                     <td>{{ availability.date|date:"j F Y" }}</td>
-                                    <td>{{ availability.start_time }}</td>
-                                    <td>{{ availability.duration }}</td>
+                                    <td>{{ availability.start_time|time:"H:i" }}</td>
+                                    <td>{{ availability.duration|format_duration }}</td>
                                     <td>
                                         {% if availability.is_available %}
                                             Available

@@ -11,28 +11,34 @@
                 <div class="card-body">
                     <form method="POST">
                         {% csrf_token %}
+                        {% if form.non_field_errors %}
+                            <div class="alert alert-danger">{{ form.non_field_errors }}</div>
+                        {% endif %}
 
                         <div class="mb-3">
                             <label for="date" class="form-label">Select Date</label>
                             {{ form.date }}
+                            <div class="text-danger small">{{ form.date.errors }}</div>
                         </div>
 
                         <div class="mb-3">
                             <label for="start_time" class="form-label">Select Time Slot</label>
                             <select name="start_time" class="form-control" required>
                                 {% for time, label in form.start_time.field.choices %}
-                                    <option value="{{ time }}">{{ label }}</option>
+                                    <option value="{{ time }}" {% if form.start_time.value == time %}selected{% endif %}>{{ label }}</option>
                                 {% endfor %}
                             </select>
+                            <div class="text-danger small">{{ form.start_time.errors }}</div>
                         </div>
 
                         <div class="mb-3">
                             <label for="duration" class="form-label">Select Session Duration</label>
                             <select name="duration" class="form-control" required>
                                 {% for duration, label in form.duration.field.choices %}
-                                    <option value="{{ duration }}">{{ label }}</option>
+                                    <option value="{{ duration }}" {% if form.duration.value == duration %}selected{% endif %}>{{ label }}</option>
                                 {% endfor %}
                             </select>
+                            <div class="text-danger small">{{ form.duration.errors }}</div>
                         </div>
 
                         <button type="submit" class="btn btn-primary w-100">Confirm Availability</button>
