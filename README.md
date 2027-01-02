@@ -1,133 +1,132 @@
 # Wellness Whisper
 
 A Django web application for mental-wellbeing support. Users can track their
-mood, browse counsellors and book sessions, while counsellors manage their
-availability and bookings. The app also includes an AI chatbot with switchable
-local/cloud models and a video-call page (video currently under development).
+mood, book sessions with counsellors and chat with an AI support bot, while
+counsellors manage their availability and bookings.
 
-## How it works
+**Video calls are not wired up yet** (Agora is tabled for a later stage).
 
-- **Django 5** with server-rendered templates (Bootstrap 5 for styling) and
-  **SQLite** as the database.
-- **Custom user model** (`myapp.User`) identified by email. Each user has a
-  `Role`: `user` (role id 1) or `counsellor` (role id 2). Roles are seeded by a
-  data migration.
-- **Registration** is a short multi-step flow (`/register/?step=...`) that
-  creates either a regular user or a counsellor (with a `CounsellorProfile`).
-- **Home / mood tracking** (`/home/`): users record their mood (1–5) once per
-  morning, afternoon, and evening; the current week is shown as a coloured grid.
-- **Counsellors** set availability slots (`/set-availability/`), view pending
-  bookings, and can cancel or rebook them from their dashboard.
-- **Booking** (`/professionals/` → `/book-session/<id>/`): users book an
-  available slot, view upcoming bookings (`/view-bookings/`), and cancel or
-  reschedule them.
-- **Profile settings** (`/details/`): edit name, email, location, bio and
-  profile picture.
-- **Password reset**: standard Django reset flow; in development emails are
-  printed to the terminal (console backend).
-- **Chatbot** (`/chatbot/`): talks to any OpenAI-compatible endpoint. It
-  discovers models from a local runtime (Ollama by default) and Groq, lets the
-  user pick a model or use **Auto (local first)**, remembers the conversation
-  and choice in the session, and logs exchanges with the model used for
-  logged-in users. It works offline with a local model and falls back
-  gracefully when no model is reachable. See "Chatbot setup" below.
-- **Video call** (`/video/`): Agora-based page; credentials/token flow is not
-  configured yet.
-- **Admin**: Django admin at `/admin/`.
+- Detailed walkthrough of how everything works: [DOCUMENTATION.md](DOCUMENTATION.md)
+- Server/deployment guide (Gunicorn + nginx + HTTPS): [DEPLOYMENT.md](DEPLOYMENT.md)
 
-## Project layout
+## Features
 
-```
-IT-Project-REPO/
-├── .env.example          # sample environment configuration
-├── Requirements.txt
-└── myproject/
-    ├── manage.py
-    ├── myproject/        # Django project settings and root URLs
-    └── myapp/            # main app: models, views, forms, templates, static
-        ├── migrations/   # schema + seeded roles
-        ├── templates/    # HTML templates
-        └── static/       # CSS, JS, images, Bootstrap
-```
+- **Accounts & roles:** custom email-based user model with `user` and
+  `counsellor` roles, multi-step registration, login streaks and password reset.
+- **Mood tracking:** users record a mood (1–5) once per morning, afternoon and
+  evening; the current week is shown as a colour grid.
+- **Counsellors:** set availability slots, view pending bookings, cancel or
+  rebook sessions from a dashboard; booked slots cannot be edited.
+- **Bookings:** users browse counsellors, book an available slot, view upcoming
+  bookings, reschedule or cancel.
+- **Profile settings:** edit name, email, location, bio and profile picture.
+- **AI chatbot:** supports any OpenAI-compatible provider. Discovers models
+  automatically from a local runtime (Ollama by default) and/or Groq, lets the
+  user pick a model or use **Auto (local first)**, remembers history per
+  session, and logs the model used for signed-in users.
+- **Admin:** Django admin at `/admin/`.
+- **Video call (tabled):** `/video/` page exists; Agora credentials/token flow
+  is not configured yet.
 
-## How to run locally
+## Tech stack
 
-Prerequisites: Python 3.12 (the repo uses `uv`, but any Python 3.12 works) and
-Git.
+- Python 3.12, Django 5.0, SQLite
+- Bootstrap 5 and server-rendered templates
+- `requests` for OpenAI-compatible chatbot HTTP calls
+- Gunicorn + systemd + nginx templates for a Linux server (see `deploy/` and
+  `DEPLOYMENT.md`)
+
+## Quick start (local)
+
+Prerequisites: Python 3.12 (or `uv`) and Git.
 
 ```bash
-# 1. Get the code
 git clone https://github.com/djcoolk/IT-Project-REPO.git
 cd IT-Project-REPO
 
-# 2. Create a virtual environment with Python 3.12
+# Virtual environment (uv shown; plain python -m venv also works)
 uv venv --python 3.12 .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 
-# 3. Install dependencies
+# Dependencies
 uv pip install -r Requirements.txt
-# (or: pip install -r Requirements.txt)
 
-# 4. Create your local environment file
-cp .env.example .env               # default dev values work as-is
+# Local configuration (defaults work as-is)
+cp .env.example .env
 
-# 5. Set up the database (SQLite; roles are seeded automatically)
+# Database (SQLite; roles are seeded by migration)
 cd myproject
 python manage.py migrate
 
-# 6. Optional: create an admin account
+# Optional: demo accounts and sample availability/bookings/moods
+python manage.py seed_dummy_data
+
+# Optional: admin account
 python manage.py createsuperuser
 
-# 7. Run the development server
+# Run
 python manage.py runserver
 ```
 
-Open http://127.0.0.1:8000/ in your browser. New accounts can be created via
-the **Sign Up** page; counsellor accounts select "Register as a Counsellor".
+Open http://127.0.0.1:8000/. You can sign up via **Sign Up** (tick
+"Register as a Counsellor" for counsellor accounts) or use the demo accounts
+created by `seed_dummy_data` (all use password `password123`):
 
-### Run tests
+| Role | Emails |
+|---|---|
+| Users | `alice@example.com`, `bob@example.com`, `chloe@example.com`, `daniel@example.com`, `esi@example.com` |
+| Counsellors | `ama@example.com`, `kofi@example.com`, `yaa@example.com` |
+
+### Tests
 
 ```bash
 cd myproject
 python manage.py test myapp
 ```
 
-### Chatbot setup (local and/or cloud)
+### Chatbot setup
 
-The chatbot reads its provider settings from `.env` (see `.env.example`) and
-discovers available models automatically from each provider's `/models`
-endpoint. Defaults:
+The chatbot reads provider settings from `.env` (see `.env.example`). With no
+extra setup it tries a local OpenAI-compatible server at
+`http://127.0.0.1:11434/v1` (Ollama default). To use a local model:
 
 ```bash
-CHATBOT_LOCAL_URL=http://127.0.0.1:11434/v1   # local runtime (OpenAI-compatible)
-CHATBOT_LOCAL_TIMEOUT=120
-CHATBOT_GROQ_URL=https://api.groq.com/openai/v1
-CHATBOT_GROQ_TIMEOUT=20
-GROQ_API_KEY=                                 # blank = Groq disabled
+ollama pull llama3.2
 ```
 
-- **Local models (Ollama, recommended):** install Ollama, then pull any model
-  you can run, e.g. `ollama pull llama3.2`. Ollama serves an OpenAI-compatible
-  API at `http://127.0.0.1:11434/v1`, so its models show up in the chat
-  dropdown automatically. No internet is needed once the model is pulled.
-- **Other local runtimes:** point `CHATBOT_LOCAL_URL` at the runtime's `/v1`
-  endpoint — LM Studio (`http://127.0.0.1:1234/v1`), llama.cpp server
-  (`http://127.0.0.1:8080/v1`), LocalAI, vLLM, etc.
-- **Groq (cloud):** create a free API key at https://console.groq.com and set
-  `GROQ_API_KEY` in `.env`. Groq's models then appear in the dropdown.
-- **Auto (local first)** uses a local model when reachable and falls back to
-  Groq (or the next available model) when it is not. Pick a specific model in
-  the dropdown to use only that one.
-- Providers are optional: with neither available the page still loads and
-  replies with a friendly "no model available" message.
+To also use Groq, set `GROQ_API_KEY` in `.env` (free key from
+https://console.groq.com). Other runtimes (LM Studio, llama.cpp server, LocalAI,
+vLLM) work by pointing `CHATBOT_LOCAL_URL` at their `/v1` endpoint. Models are
+discovered automatically and listed in the chat page dropdown. See
+[DOCUMENTATION.md](DOCUMENTATION.md#chatbot) for details.
 
-### Notes
+## Project layout
+
+```
+IT-Project-REPO/
+├── .env.example              # sample environment configuration
+├── Requirements.txt
+├── README.md
+├── DOCUMENTATION.md          # detailed how-it-works guide
+├── DEPLOYMENT.md             # server setup guide (Gunicorn + nginx + HTTPS)
+├── deploy/                   # gunicorn.service and nginx.conf templates
+└── myproject/
+    ├── manage.py
+    ├── myproject/            # Django project settings and root URLs
+    └── myapp/                # main application
+        ├── migrations/       # schema + seeded roles
+        ├── management/commands/  # seed_dummy_data command
+        ├── templatetags/     # custom template filters
+        ├── templates/        # app HTML templates
+        └── static/           # CSS, JS, images, Bootstrap
+```
+
+## Notes
 
 - `.env` is gitignored; never commit real secrets. Copy `.env.example` to start.
 - Emails (including password-reset links) print to the server console while
   `EMAIL_BACKEND` is the console backend. Configure Gmail SMTP (or another
   provider) in `.env` to send real email.
 - Profile pictures are stored under `myproject/media/`.
-- For a server setup (Gunicorn + systemd + nginx, `DEBUG=False`, HTTPS flags,
-  static/media handling), see [DEPLOYMENT.md](DEPLOYMENT.md) and the templates in
-  `deploy/`.
+- For production/server setup see [DEPLOYMENT.md](DEPLOYMENT.md) and the
+  templates in `deploy/`.
