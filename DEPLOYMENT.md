@@ -54,14 +54,16 @@ DEFAULT_FROM_EMAIL=Wellness Whisper <you@gmail.com>
 Notes:
 
 - Keep `.env` out of git (it is already ignored).
-- `DJANGO_HTTPS=True` assumes TLS is configured at nginx (step 5). While
-  testing over plain HTTP, leave it `False`.
+- `DJANGO_HTTPS=True` assumes TLS is configured at nginx (step 5): it enables
+  secure cookies, HTTPS redirects and HSTS. While testing over plain HTTP,
+  leave it `False` (browsers remember HSTS for the host they saw it on).
 - `DJANGO_ALLOWED_HOSTS` must include the exact hostname/IP the browser uses.
 
 ## 3. Database and static files
 
 ```bash
 cd myproject
+mkdir -p media
 python manage.py migrate
 python manage.py collectstatic --noinput
 python manage.py createsuperuser
@@ -70,7 +72,8 @@ cd ..
 
 - SQLite database lives at `myproject/db.sqlite3` (back it up by copying it).
 - `collectstatic` writes to `myproject/staticfiles/` (served by nginx).
-- Uploaded profile pictures go to `myproject/media/` (served by nginx).
+- Uploaded profile pictures go to `myproject/media/` (served by nginx); create
+  the directory first so nginx does not log missing-directory errors.
 
 ## 4. Gunicorn service (systemd)
 
@@ -117,7 +120,47 @@ Certbot updates the nginx config and sets up auto-renewal. Then ensure
 sudo systemctl restart wellness-whisper
 ```
 
-## 6. Post-deploy checklist
+## 6. Verify before deploy (local dry run, no cloud needed)
+
+Run these from the repo root before provisioning a server. Shell environment
+variables override values in `.env`, so this does not touch your dev config.
+
+```bash
+cd myproject
+../.venv/bin/python manage.py collectstatic --noinput
+
+# Production-style system checks (should print no issues)
+DJANGO_DEBUG=False \
+DJANGO_SECRET_KEY='replace-with-a-long-random-string-of-at-least-50-chars' \
+DJANGO_ALLOWED_HOSTS=example.com \
+CSRF_TRUSTED_ORIGINS=https://example.com \
+DJANGO_HTTPS=True \
+../.venv/bin/python manage.py check --deploy
+
+# Gunicorn config + smoke test
+../.venv/bin/gunicorn --check-config myproject.wsgi:application
+
+DJANGO_DEBUG=False \
+DJANGO_SECRET_KEY='replace-with-a-long-random-string-of-at-least-50-chars' \
+DJANGO_ALLOWED_HOSTS=127.0.0.1,localhost \
+DJANGO_HTTPS=True \
+../.venv/bin/gunicorn --workers 2 --bind 127.0.0.1:8000 myproject.wsgi:application &
+curl -I -H 'X-Forwarded-Proto: https' http://127.0.0.1:8000/login/   # 200 OK
+curl -I http://127.0.0.1:8000/home/                                   # 302 to login
+kill %1
+```
+
+Notes:
+
+- `X-Forwarded-Proto: https` simulates nginx terminating TLS; without it,
+  `DJANGO_HTTPS=True` redirects every request to HTTPS.
+- Gunicorn itself does not serve `/static/` or `/media/`; nginx does. Confirm
+  `myproject/staticfiles/bootstrap-5.3.3-dist/css/bootstrap.min.css` exists
+  after `collectstatic` and that the paths match `deploy/nginx.conf`.
+- `collectstatic` output is in `myproject/staticfiles/`; uploads go to
+  `myproject/media/`.
+
+## 7. Post-deploy checklist
 
 ```bash
 # On the server

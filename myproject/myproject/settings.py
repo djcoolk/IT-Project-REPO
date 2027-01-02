@@ -67,12 +67,15 @@ CSRF_TRUSTED_ORIGINS = [
     if origin.strip()
 ]
 
-# Enable behind HTTPS (nginx + TLS): secure cookies, redirects, and proxy header.
+# Enable behind HTTPS (nginx + TLS): secure cookies, redirects, HSTS, proxy header.
 if env_bool('DJANGO_HTTPS', False):
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
     SECURE_SSL_REDIRECT = True
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
+    SECURE_HSTS_SECONDS = 31536000
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+    SECURE_HSTS_PRELOAD = True
 
 ## ADDED SETTINGS
 MEDIA_URL = '/media/'
